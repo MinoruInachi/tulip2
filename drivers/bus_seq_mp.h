@@ -16,6 +16,7 @@
  *   c_amy.seq_tempo(bus)                 read, BPM
  *   c_amy.seq_tempo(bus, bpm)            give the bus its own tempo; bus -1
  *                                        sets the machine's, as tempo= does
+ *   c_amy.seq_tempo(bus, 0)              the bus follows the machine's again
  *   c_amy.seq_run(bus)                   is it running
  *   c_amy.seq_run(bus, on)               start or stop it; bus -1 for all
  *   c_amy.seq_add(bus, tick, period, tag, wire)   tag None for no tag
@@ -61,7 +62,7 @@ static mp_obj_t c_amy_seq_tempo(size_t n_args, const mp_obj_t *args)
 {
     int bus = mp_obj_get_int(args[0]);
     if (n_args > 1) seq_set_tempo(bus, (float)mp_obj_get_float(args[1]));
-    return mp_obj_new_float(seq_tempo(bus < 0 ? 0 : bus));
+    return mp_obj_new_float((mp_float_t)seq_tempo(bus < 0 ? 0 : bus));
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_seq_tempo_obj, 1, 2, c_amy_seq_tempo);
 

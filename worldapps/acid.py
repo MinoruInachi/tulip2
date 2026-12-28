@@ -88,7 +88,7 @@ class Band:
     RING = 128                  # one-shot slots: two bars and more of them
 
     def __init__(self):
-        self.lead = synth.Group("acid")
+        self.lead = synth.Group("acid", bpm=BPM)    # at 138 and nobody else is
         self.drums = synth.Group("acid drums")
         self.a = self.lead.Oscs(1)
         self.b = self.lead.Oscs(1)
@@ -123,8 +123,7 @@ class Band:
         if self.on:
             return
         self.on = True
-        synth.tempo(BPM)
-        self.phase = synth.downbeat()
+        self.phase = self.lead.sequencer.downbeat()
         self.plan = {}
         self.ticks = self.lead.Ticks(self.write, ahead=AHEAD)
 
@@ -367,7 +366,7 @@ class Acid(ui.App):
         cy = SH / 2 + 9 * Q * math.sin(t * 1.1)
 
         ink.fill(0)
-        n = (synth.seq_tick() - band.phase) // TICK if band.on else -1
+        n = (band.lead.sequencer.tick() - band.phase) // TICK if band.on else -1
         if n != self.last:
             for m in range(max(self.last + 1, n - 3), n + 1):
                 p = band.plan.get(m)

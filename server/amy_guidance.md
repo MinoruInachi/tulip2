@@ -161,8 +161,12 @@ song.set_many(2, [dict(synth=bass.number, note=48, vel=0.8),   # ONE slot,
 offset inside it. One slot fires several messages via `set_many` — a
 chord costs one slot, not three. Stop/start by `song.mute()` /
 `song.unmute()`; **never send `sequencer_run=0`**, which stops every
-other app's music too. There is ONE tempo: read it with
-`synth.tempo()` and adopt it; only a tempo knob sets it.
+other app's music too. The tempo is SHARED by every music app: read it
+with `synth.tempo()` and adopt it; only a tempo knob sets it. A GAME or a
+demo with a song of its own takes a sequencer of its own instead,
+`synth.Group("mygame", bpm=132)`, and never calls `synth.tempo(x)`; its
+clock is then `snd.sequencer` (`.tick()`, `.soon()`, `.downbeat()`,
+`.ms_ticks()`), not `synth.seq_tick()` and friends.
 
 ## The app-model hooks, or the sound outlives the app
 

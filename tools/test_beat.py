@@ -169,6 +169,29 @@ app._turned("ec_time")(0.5)
 check("turning the time knob takes it back", not app.board.sync
       and app.board.val("ec_time") > 300, app.board.val("ec_time"))
 
+# an app with a sequencer of its own: nothing to guess, and it can lead
+prev = synth.owner("game")
+g = synth.Group("game", bpm=132)
+v = g.Synth(polyphony=1, patch=0)
+s = g.Seq(4)
+for k in range(4):
+    s.set(k, tick=k * 48, period=192, synth=v.number, note=40, vel=0.5)
+synth.owner(prev)
+app.refresh()
+host(app.choose, "game")
+drive(0.5)
+check("one of its own: its tempo is known at once", app.bpm_say == "132.0 BPM"
+      and app.said == "has a sequencer of its own", (app.bpm_say, app.said))
+host(app.set_lead, True)
+drive(12)
+off = (synth.seq_tick() / 1.0 - synth.downbeat_tick() - g.sequencer.tick()) % 48
+check("...and the common one can be put on its beat", synth.tempo() == 132
+      and min(off, 48 - off) <= 4, (synth.tempo(), off))
+host(app.choose, "REPL")
+host(app.set_lead, True)            # the song again, for what follows
+g.release()
+drive(4)
+
 # an app on the sequencer: its tempo is known, and it cannot lead
 prev = synth.owner("drums")
 g = synth.Group("drums")

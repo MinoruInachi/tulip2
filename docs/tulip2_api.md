@@ -1502,7 +1502,7 @@ explains them.
 
 ### Playing in time
 
-The sequencer runs in C, on one clock for the whole machine, and keeps
+The sequencer runs in C, and keeps
 playing while your app is in the background.
 
 ```python
@@ -1514,7 +1514,7 @@ song.set_many(1, [dict(synth=bass.number, note=60, vel=1),               # one s
 song.clear(0)
 song.clear_all()
 
-synth.tempo()              # the machine's tempo: READ it and use it
+synth.tempo()              # the shared tempo: READ it and use it
 synth.tempo(120)           # only a tempo control should set it
 synth.seq_tick()           # the sequencer's clock: 48 ticks a quarter note
 synth.ticks_ms()
@@ -1525,33 +1525,45 @@ synth.ticks_ms()
   instruments do stop (`mute` in `deactivate`).
 - **Never send `sequencer_run=0`.** It stops every app's music. Mute
   your own `Seq`.
-- **There is one tempo.** Read `synth.tempo()` and follow it.
+- **The tempo is shared.** Read `synth.tempo()` and follow it, or have
+  [a sequencer of your own](#the-common-sequencer-or-one-of-your-own).
 - **Slots are the scarce thing.** One slot can play several messages at
   once (`set_many`), so a chord costs one slot, not three.
 
-#### A sequencer for every bus
+#### The common sequencer, or one of your own
 
-The sequencer is Tulip's own (`drivers/bus_seq.c`), not AMY's, and there
-is one for every bus, each with its own tempo, transport and tick count.
-Everything above is bus 0's, the machine's. The others follow the
-machine's tempo until one is given a tempo of its own, and from then on
-it runs alongside at that tempo; `fit` samples on that bus follow it too.
-This is the low-level door, in `c_amy`; `Seq` and `Group` do not use it
-yet.
+Everything above is on the **common sequencer**, which every Group plays on
+unless it says otherwise. It is what a music app wants: apps that share it
+are in time with each other.
+
+Give a Group a tempo and it has **a sequencer of its own**, which plays at
+that tempo whatever the common one does, and changes nobody else's. Use it
+for music that belongs to one app, such as a game's song:
 
 ```python
-c_amy.seq_tempo(3, 75)             # bus 3 runs at 75 from now on
-c_amy.seq_tempo(3)                 # read it
-c_amy.seq_tick(3)                  # its own count
-c_amy.seq_add(3, tick, period, tag, amy.message(synth=n, note=36, vel=1))
-c_amy.seq_clear(3, tag)            # one tag; seq_clear(3) for the whole bus
-c_amy.seq_run(3, False)            # stop bus 3 only
-c_amy.seq_tempo(-1, 108)           # the machine's tempo, every bus back on it
+snd  = synth.Group("mygame", bpm=132)
+song = snd.Seq(64)                    # on it, and so are Ticks and fade()
+song.set(0, tick=0, period=192, synth=drums.number, note=36, vel=1)
+
+snd.sequencer.tempo()                 # 132
+snd.sequencer.tempo(140)              # yours to change
+snd.sequencer.tick()                  # where it is
+snd.sequencer.soon()                  # the soonest tick that plays on time
+snd.sequencer.downbeat()              # its bar line
+snd.sequencer.ms_ticks(45)            # milliseconds in its ticks
 ```
 
-`tick`, `period` and `tag` mean what they do in `ticks=`; `tag` may be
-`None`. On the wire a fourth number names the bus:
-`ticks=[tick, period, tag, bus]`.
+`snd.sequencer` is always the one a Group plays on. With no `bpm=` it is
+`synth.common`, and `synth.tempo()`, `seq_tick()`, `soon()`, `downbeat()`
+and `ms_ticks()` are that one's. Use `snd.sequencer` for anything on your
+own: their ticks are different numbers.
+
+- A second Group can join the first one's: `synth.Group("mygame bass",
+  sequencer=snd.sequencer)`.
+- `ticks=` in a `send()` is on the common one. A fourth number puts it on
+  another: `ticks=[tick, period, tag, snd.sequencer.number]`.
+- `synth.sequencer_of("parallax")` is the one an app is playing from now, or
+  `None` if it is stopped or plays some other way.
 
 ### A sound effect
 
@@ -1666,8 +1678,8 @@ ends it. You can tap up to eight apps at once, each only once.
 `t.beat()` is a beat tracker on that app's sound, the same numbers as
 `c_amy.beat()`. Keep asking, a few times a second, or it stops. It works
 whether or not you play the Tap, and takes nothing if you do not. The
-tempo is 0 for the first few seconds. If `synth.sequenced(name)` is True
-the app plays from the sequencer, so its tempo is `synth.tempo()`.
+tempo is 0 for the first few seconds. If `synth.sequencer_of(name)` is
+not None the app plays from a sequencer, and `.tempo()` on that is exact.
 
 `"REPL"` is whatever was played at the prompt, and anything on AMY's shared
 bus, which is where a MIDI keyboard plays.

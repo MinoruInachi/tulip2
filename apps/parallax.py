@@ -233,8 +233,9 @@ class Parallax(ui.App):
         # sequencer tags and activate rebuilt only the sound effects, so the
         # second visit was lasers over a silent loop. snd.mute()/unmute() is
         # the same pair with the symmetry guaranteed — the Seq remembers
-        # every event it wrote and puts it back. Tempo is genuinely global
-        # (another app can have changed it), so re-send that by hand.
+        # every event it wrote and puts it back. The tempo is ours alone:
+        # the Group has a sequencer of its own (bpm=), so the song is at 132
+        # whatever a drum machine next door is at, and leaves it there.
         self.lock = 30.0              # what the panel actually gave us
         self.bpm = 132
         root = self.ui                # present() calls activate() for us
@@ -367,13 +368,12 @@ class Parallax(ui.App):
         # in by hand, they did: this song's tags started at 100 and
         # gamma9001's pattern covers 0..127).
         amy = synth.amy                  # constants only; sends go via snd
-        snd = synth.Group("parallax")
+        snd = synth.Group("parallax", bpm=self.bpm)
         # synth drops every send when there is no AMY, so this is not needed
         # for correctness — it is here because the per-frame callers below
         # are in the game loop and should not build a kwargs dict for a
         # message nobody will hear.
         SND = synth.live()
-        BPM = self.bpm
         bass = snd.Synth(polyphony=2, patch=1)            # Juno bass
         stab = snd.Synth(polyphony=4, patch=7)            # Juno stabs
 
@@ -858,7 +858,6 @@ class Parallax(ui.App):
     def activate(self):
         self.lock = ui.frame_rate(30)
         print("parallax: locked to %.1f fps" % self.lock)
-        synth.send(tempo=self.bpm)
         self.snd.unmute()
 
     def deactivate(self):

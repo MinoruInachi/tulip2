@@ -3680,7 +3680,8 @@ Two things follow for anything on the clock, and both were bugs first:
   muting its own `Seq`: the slots go away, they are remembered, edits
   made while stopped are recorded, and play writes the lot back. The
   clock itself always runs; the C sequencer with no events costs nothing.
-- **There is one tempo.** An app must not re-assert its own on
+- **The common sequencer has one tempo** (an app that wants its own takes
+  a sequencer of its own: see below). An app must not re-assert its own on
   `activate` or switching windows would drag the tempo around. It goes
   the other way: `synth.tempo()` reads what the machine is on and the
   app ADOPTS it, so both readouts tell the truth. Only turning that
@@ -4618,48 +4619,36 @@ and what it moved, each of which was an assumption somewhere:
   the per-block fixed cost — on the P4, whose render is PSRAM-bound,
   that is worth a `render_load` look before believing the desktop.
 
-### The sequencer ceiling is tulip2's to set
+### The sequencer is Tulip's: a common one, and one per app that asks
 
-`max_sequencer_tags` is a config field the host fills in, and amy's own
-default of 256 is just that — a default. `drivers/amy_p4.c` and
-`drivers/amy_desktop.c` both ask for **1024**, and the two have to agree
-for the same reason the osc and voice pools do: an app that allocates
-through synth.py must get the same answer on a laptop as on the board.
+AMY has no sequencer any more. It plays a message at the time it is given;
+repeats, tags, tempo and transport are `drivers/bus_seq.c`, **one sequencer
+for every bus**, ticked from AMY's block-start hook on the render thread.
+`ticks=` and `sequencer_run=` are our wire codes, taught to `amy.send()` by
+synth.py and to the C map by tools/gen_amy_kwmap.py: keep the two in step.
 
-The TABLE is cheap — `sequence_info_t` is 16 bytes on the P4, so 4 KB
-becomes 16 KB, in PSRAM. **And as of 1.2.115 the per-tick scan is cheap
-too**, which is what makes the number free rather than merely affordable.
+- **`synth.common` is bus 0's**, and every Group is on it unless it says
+  otherwise. Music apps belong there: gamma9001, pattern, tb303, tracker,
+  cvnote, amyboard's sketches and exported beats.
+- **`synth.Group(name, bpm=132)` has its own**, its bus's, for music that
+  belongs to one app: parallax, acid, xmas. It never calls
+  `synth.tempo(x)`, so opening it changes nobody's tempo. parallax used to
+  set the machine to 132 every time it came on screen.
+- **`snd.sequencer` is the one a Group is on**, and its Seq, Ticks and
+  fade() with it. An app with its own must use `snd.sequencer.tick()`,
+  `.soon()`, `.downbeat()` and `.ms_ticks()`: the module's functions are the
+  common one's, and the tick numbers have nothing to do with each other.
+- **`synth.sequencer_of(app)`** is what rack asks: the common one (exact
+  tempo, cannot lead it), one of its own (exact tempo, can lead), or None
+  (listen for it).
+- **A bus gives its tempo up when it is HANDED OUT**, `_bus_for` sending
+  `seq_tempo(b, 0)`, beside the effects it clears and for the same reason:
+  C keeps both across an app's quit and across a Ctrl-D.
+- Tags are handed out of one pool of 1024 whichever sequencer they are on
+  (`BUS_SEQ_SLOTS`); C matches a tag within its bus. 2048 events in all.
 
-That is worth keeping the history of, because the shape of the old cost
-is the shape of a mistake that is easy to make again. `sequencer_process_tick`
-used to sweep `0..highest_tag`, a HIGH-WATER MARK that never came down
-once raised — so the ceiling cost nothing by itself, but *using* a high
-tag cost for the rest of the session. Two things kept 1024 safe:
-synth.py packs `Seq` blocks from the BOTTOM, so the mark tracked what was
-actually allocated; and the worst case was bounded by the CATCH-UP BURST
-(`sequencer_check_and_fill` drains every elapsed tick in one call inside
-the render path, so at 240 BPM that is 192 ticks x 1024 entries ~= 2 ms,
-inside what was then a 5.8 ms audio block — at 4096 it is ~8 ms, longer
-than a block, which is where it would have started clicking; the block is
-2.9 ms now, see below, which is one more reason the sweep had to go).
-
-**The anonymous pool is what made that urgent.** 1.2.111's `ticks=` made
-`tag` optional, and an untagged entry goes into a pool of 256 PAST the
-addressable range — indices 1024..1279 for us. That is what stops a user
-tag ever colliding with one, and it also meant a single untagged event
-landed at the very top of the table and pinned the sweep there
-permanently. **shorepine/amy#1017** (`57db108`, in 1.2.115) replaced the
-sweep with the occupied slots threaded through the table as an ascending
-list, so the cost is proportional to what is scheduled NOW and a cleared
-sequence really goes away. Ascending deliberately: two sequences hitting
-the same tick play in slot order, and an insertion-ordered list would
-make a pattern sound different after an edit.
-
-**#1016** — a heap overflow in the same function, where a tag exactly
-equal to the ceiling wrote one entry past the end of the table — is
-**fixed** in 1.2.111: the bound went from `tag > max_sequences` to `>=`.
-synth.py never emitted one anyway, since it allocates below `limits()`,
-but `amy.send(ticks="0,16,1024")` at the prompt did.
+`make test-bus-seq` is both halves in the real build; `make -C tests` is
+the C against amy alone, and wants amy built with its own `make` first.
 
 ### A callback on the musical clock
 
@@ -4675,10 +4664,9 @@ def schedule(self, t0, t1):
     """every tick in [t0, t1) is still in the FUTURE — write into it"""
 ```
 
-**THERE IS NO C IN IT, and the obvious move is the wrong one.** amy
-offers `amy_external_sequencer_hook` and it fires per tick — from
-`sequencer_process_tick`, inside `sequencer_check_and_fill`, inside
-`amy_execute_deltas`, which is THE RENDER PATH. MicroPython is not
+**THERE IS NO C IN IT, and the obvious move is the wrong one.** The
+sequencer is ours now and could call out per tick, but it counts them in
+`seq_block_start`, AMY's block-start hook, which is THE RENDER PATH. MicroPython is not
 reentrant, so nothing there may touch the VM: it would have to be a ring
 in C drained from the host tick, midi_q.h's shape. And having done that,
 what the drain knows is "the tick count is now N" — which is exactly what
@@ -6579,8 +6567,8 @@ follow and all three are the reason it is done this way rather than off
 a frame counter:
 
 - **Stop really stops it.** `sequencer_tick_count` only advances while
-  the transport runs (amy's `sequencer_check_and_fill` returns early
-  otherwise), so the page's Stop button needs no second mechanism — the
+  the transport runs (bus_seq.c's `seq_block_start` skips a stopped
+  one), so the page's Stop button needs no second mechanism — the
   clock the sketch is on is the clock that stopped.
 - **A sketch stays in time with everything else on the machine**, which
   is the whole argument for one transport.

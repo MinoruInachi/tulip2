@@ -214,8 +214,18 @@ int seq_count(int bus) {
 /* ---- tempo and transport ----------------------------------------------- */
 
 void seq_set_tempo(int bus, float bpm) {
-    if (seqs == NULL || !(bpm > 0)) return;
+    if (seqs == NULL || !(bpm >= 0)) return;
     char m[48];
+    if (bpm == 0) {
+        /* Follow the machine's again; seq_block_start picks it up. */
+        if (!valid(bus)) return;
+        LOCK();
+        seqs[bus].own_tempo = false;
+        UNLOCK();
+        snprintf(m, sizeof(m), "y%dj0Z", bus);
+        amy_add_message(m);
+        return;
+    }
     if (bus < 0) {
         /* The machine's tempo: amy's global one, which every sequencer
          * without a tempo of its own follows (seq_block_start). Buses that

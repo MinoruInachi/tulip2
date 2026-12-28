@@ -278,7 +278,7 @@ class Xmas(ui.App):
     def music(self):
         if synth is None:
             return
-        snd = self.snd = synth.Group("xmas")
+        snd = self.snd = synth.Group("xmas", bpm=BPM)
         bell = snd.Synth(polyphony=4, patch=118)        # Juno "Ping Bell"
         bass = snd.Synth(polyphony=1, patch=0)
         jingle = snd.Synth(polyphony=1, patch_string=synth.patch(dict(
@@ -303,9 +303,7 @@ class Xmas(ui.App):
                 song.append((at, dict(synth=jingle.number, note=96, vel=0.22)))
                 song.append((at + PPQ // 2, dict(synth=jingle.number, note=96,
                                                  vel=0.10)))
-        self.tempo_was = synth.tempo()
-        synth.tempo(BPM)
-        phase = synth.downbeat()
+        phase = snd.sequencer.downbeat()
         seq = snd.Seq(len(song))
         for i, (at, kw) in enumerate(song):
             seq.set(i, tick=phase + at, period=LOOP, **kw)
@@ -314,7 +312,6 @@ class Xmas(ui.App):
 
     def activate(self):
         if self.snd is not None:
-            synth.tempo(BPM)
             self.snd.unmute()
 
     def deactivate(self):
@@ -324,7 +321,6 @@ class Xmas(ui.App):
     def closing(self):
         if self.snd is not None:
             self.snd.release()
-            synth.tempo(self.tempo_was)
 
     # ---- every frame ----
     def place(self, t):

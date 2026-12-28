@@ -258,7 +258,7 @@ gamma9001.snd_pattern()
 gamma9001.snd_transport(True)
 anchor = gamma9001.state["phase"]
 _real_tick = synth.seq_tick
-synth.seq_tick = lambda: _real_tick() + 5000
+synth.seq_tick = lambda *a: _real_tick(*a) + 5000
 beats.stop()
 beats.start()
 check("started beside playing music, the beat adopts its downbeat",

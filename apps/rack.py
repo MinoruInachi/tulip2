@@ -31,7 +31,8 @@ use it. The echo's time can follow it, as the note picked beside its
 knobs, on as many buses as you like. And ONE bus can lead the sequencer:
 gamma9001, tb303 and the rest then play at its tempo and on its beat. An
 app that plays from the sequencer has the sequencer's tempo and needs no
-listening to, and cannot lead it.
+listening to, and cannot lead it. One with a sequencer of its own, parallax
+say, needs no listening to either, and can.
 
 The knobs are surfer's, one per parameter, each with its name above
 and its value under it, retitled as it moves (a label's text can
@@ -197,9 +198,13 @@ class Board:
             self.tap.release()
             self.tap = None
 
+    def sequencer(self):
+        """The one it plays from, so its tempo is no guess, or None."""
+        return None if self.name is None else synth.sequencer_of(self.name)
+
     def sequenced(self):
-        """It plays from AMY's sequencer, so its tempo is no guess."""
-        return self.name is not None and synth.sequenced(self.name)
+        """It plays from the common one, which it cannot lead."""
+        return self.sequencer() is synth.common
 
     def set_volume(self, v):
         """Of the whole bus. The app's own buses have it for when there is
@@ -219,8 +224,9 @@ class Board:
         second, and believed once it has said the same for two, or for
         five when it is not sure: the tracker's first guesses at a new
         song can be anything."""
-        if self.sequenced():
-            return synth.tempo()
+        s = self.sequencer()
+        if s is not None:
+            return s.tempo() * (1 if s is synth.common else self.times)
         _n, bpm, conf = self.beat()[:3]
         if bpm and abs(bpm - self.guess) < 0.02 * bpm:
             self.sure += 1
@@ -660,13 +666,19 @@ class Rack(ui.App):
         """The sequencer at this board's tempo, exactly, and on its beat.
         When the two are apart it runs a little fast or slow until they
         meet, and then at the tempo again: 4% to begin with, and 1% after,
-        which nobody hears. A steady push and not a servo, because amy
-        starts its tick again at every change of tempo -- a stream of them
-        is a slow clock -- and because a song's beat is never quite sure."""
-        if b.sequenced():
+        which nobody hears. A steady push and not a servo, because a
+        song's beat is never quite sure and following it can be heard."""
+        s = b.sequencer()
+        if s is synth.common:
             return
-        _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
-        bpm = b.known * b.times
+        if s is not None:               # one of its own: nothing to guess
+            heard = known = s.tempo()
+            gone = (s.tick() + 0.5 - s.downbeat_tick()) % 48
+            left = (48 - gone) / 48.0 * 60000.0 / heard
+        else:
+            _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
+            known, left = b.known, nxt - now
+        bpm = known * b.times
         if not bpm:
             return
         if not self.seq_bpm or abs(bpm - self.seq_bpm) > 0.001 * bpm:
@@ -675,7 +687,7 @@ class Rack(ui.App):
         push = self.seq_push
         beat = 60000.0 / bpm
         at = (synth.seq_tick() + 0.5 - synth.downbeat_tick()) % 48
-        off = (nxt - now) - (48 - at) / 48.0 * beat     # ms we are early
+        off = left - (48 - at) / 48.0 * beat     # ms we are early
         # at half the tempo heard, every other beat of it is ours, and
         # either will do
         lap = min(beat, beat * b.times)
@@ -706,7 +718,7 @@ class Rack(ui.App):
             self.knobs["ec_time"].value = max(0.0, min(1.0, (ms - 20.0) / 723.0))
 
     def _bpm_text(self):
-        bpm = self.board.bpm() if self.board.heard or self.board.sequenced() else 0
+        bpm = self.board.bpm() if self.board.heard or self.board.sequencer() else 0
         say = "%.1f BPM" % bpm if bpm else "--- BPM"
         if say != self.bpm_say:
             self.bpm_say = say
@@ -766,6 +778,8 @@ class Rack(ui.App):
             say = "not making any sound now"
         elif self.board.sequenced():
             say = "plays from the sequencer"
+        elif self.board.sequencer() is not None:
+            say = "has a sequencer of its own"
         else:
             say = ""
         if say != self.said:

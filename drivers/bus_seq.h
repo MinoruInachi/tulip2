@@ -52,8 +52,9 @@ void seq_clear_tag(int bus, uint32_t tag);
 void seq_clear(int bus);              /* every event on the bus; bus < 0 for all buses */
 
 /* A sequencer follows amy's global tempo until it is given one of its own,
- * which also becomes its bus's tempo in amy. bus < 0 sets the global one and
- * has every sequencer follow it again. */
+ * which also becomes its bus's tempo in amy. A bpm of 0 gives it up, and it
+ * follows again. bus < 0 sets the global one and has every sequencer follow
+ * it again. */
 void seq_set_tempo(int bus, float bpm);
 float seq_tempo(int bus);
 void seq_start(int bus);              /* bus < 0 for all */

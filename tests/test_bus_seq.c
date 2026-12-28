@@ -239,6 +239,11 @@ static void test_machine_wide_messages(void) {
     amy_simple_fill_buffer();
     CHECK(seq_tempo(0) == 140 && seq_tempo(1) == 140, "buses without their own tempo follow tempo= (%.0f)", seq_tempo(0));
     CHECK(seq_tempo(2) == 60, "a bus with its own keeps it");
+    seq_set_tempo(2, 0);
+    amy_simple_fill_buffer();
+    amy_simple_fill_buffer();
+    CHECK(seq_tempo(2) == 140 && amy_global.bus[2]->tempo == 0, "a tempo of 0 gives it up, in amy too");
+    seq_set_tempo(2, 60);
     seq_set_tempo(-1, 100);
     amy_simple_fill_buffer();
     amy_simple_fill_buffer();

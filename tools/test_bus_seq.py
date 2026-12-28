@@ -104,6 +104,77 @@ time.sleep(0.2)
 check("reset=RESET_TIMEBASE restarts every count", c_amy.seq_tick(0) < 60 and c_amy.seq_tick(7) < 60,
       "%d" % c_amy.seq_tick(0))
 
+# ---- synth.py's two: the common one, and an app's own
+synth.reset()
+synth.tempo(120)
+game = synth.Group("game", bpm=132)
+band = synth.Group("band")
+own = game.sequencer
+check("a Group is on the common sequencer", band.sequencer is synth.common)
+check("...and one with a bpm is on its own bus's",
+      own is not synth.common and own.number == game.bus() and own is game.sequencer)
+time.sleep(0.1)
+check("...at that tempo, and nobody else's moved",
+      c_amy.seq_tempo(own.number) == 132 and synth.tempo() == 120
+      and c_amy.seq_tempo(0) == 120 and c_amy.seq_tempo(band.bus()) == 120)
+song, beat = game.Seq(4), band.Seq(4)
+i = game.Synth(polyphony=1, patch=0)
+song.set(0, tick=0, period=192, synth=i.number, note=40, vel=0.01)
+beat.set(0, tick=0, period=192, synth=i.number, note=40, vel=0.01)
+check("each plays on its own", c_amy.seq_count(own.number) == 1 and c_amy.seq_count(0) == 1)
+song.set(0, tick=48, period=192, synth=i.number, note=40, vel=0.01)
+check("...is rewritten there", c_amy.seq_count(own.number) == 1)
+game.mute()
+check("...and muted there", c_amy.seq_count(own.number) == 0 and c_amy.seq_count(0) == 1)
+check("a muted one is not playing", not own.playing() and synth.common.playing())
+game.unmute()
+check("...and comes back", c_amy.seq_count(own.number) == 1 and own.playing())
+a, b = own.downbeat(), synth.downbeat()
+check("they keep separate bars", own.downbeat() == a and synth.downbeat() == b
+      and synth.common.downbeat() == b)
+own.tempo(60)
+synth.tempo(90)
+time.sleep(0.1)
+check("and separate tempos", c_amy.seq_tempo(own.number) == 60 and own.tempo() == 60
+      and synth.tempo() == 90 and c_amy.seq_tempo(0) == 90)
+r = rate(own.number)
+check("...really", near(r, 60), "%.1f ticks/s" % r)
+check("ms_ticks is the sequencer's", own.ms_ticks(1000) == 48 and synth.ms_ticks(1000) == 72)
+got = []
+tk = game.Ticks(lambda t0, t1: got.append((t0, t1)), ahead=48)
+synth.tick_poll()
+check("Ticks counts its ticks", got and abs(got[0][1] - own.tick() - 48) <= 2, got)
+tk.release()
+n = c_amy.seq_count(own.number)
+game.fade(200)
+check("fade() is scheduled on it", c_amy.seq_count(own.number) == n + 8)
+two = synth.Group("game bass", sequencer=own)
+check("a second Group can share it", two.sequencer is own and two.bus() != own.number)
+c_amy.seq_tempo(own.number, 200)            # as an overload would leave it
+synth.resync()
+check("resync puts the tempo back", c_amy.seq_tempo(own.number) == 60)
+was = synth.owner("game")
+x = synth.Group("whose", bpm=77)
+xs = x.Seq(1)
+xs.set(0, tick=0, period=48, synth=i.number, note=40, vel=0.01)
+synth.owner(was)
+check("sequencer_of: an app with its own", synth.sequencer_of("game") is x.sequencer
+      and not synth.sequenced("game"))
+xs.mute()
+check("...and one that is stopped", synth.sequencer_of("game") is None)
+x.release()
+num = own.number
+two.release()
+game.release()
+next_ = synth.Group("next")
+next_.bus()
+time.sleep(0.1)
+check("the next app on that bus is on the common tempo",
+      next_.bus() == num and c_amy.seq_tempo(num) == 90)
+next_.release()
+band.release()
+i.live = False
+
 if fails:
     print("\nFAIL —", ", ".join(fails))
     sys.exit(1)

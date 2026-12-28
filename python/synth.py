@@ -85,6 +85,12 @@ AND MUSIC APPS SHARE A DOWNBEAT: write pattern events at
 started over one already playing comes in on the shared bar instead of
 asserting a bar of its own. See downbeat() below.
 
+OR AN APP HAS A SEQUENCER OF ITS OWN. All of the above is the COMMON one,
+which is what a Group is on unless it says otherwise and what a music app
+wants. `synth.Group("parallax", bpm=132)` runs beside it at its own tempo,
+moved by nobody and moving nobody: a game with a song in it, a demo. Either
+way `snd.sequencer` is the one a Group plays from. See Sequencer below.
+
 `synth.report()` prints who holds what. `synth.release_tag(name)` works
 from the REPL when an app died without cleaning up.
 
@@ -297,7 +303,7 @@ def send(**kw):
     entitled to have changed it."""
     if "tempo" in kw:
         try:
-            _TEMPO[0] = float(kw["tempo"])
+            common._bpm = float(kw["tempo"])
         except (TypeError, ValueError):
             pass
     if "volume" in kw and "bus" not in kw:
@@ -311,26 +317,106 @@ def send(**kw):
     _send(**kw)
 
 
-# AMY starts at 108 (amy.c: amy_global.tempo = 108.0). There is no getter
-# on the C side, so this remembers what the machine was last told.
-_TEMPO = [108.0]
+# --------------------------------------------------------------- sequencers
+class Sequencer:
+    """A clock to play on: a tempo, a count of ticks, 48 to the quarter
+    note, and a bar line. drivers/bus_seq.c has one for every bus.
+
+        synth.common                            # the one everybody shares
+        snd = synth.Group("gamma9001")          # plays on it
+        snd = synth.Group("parallax", bpm=132)  # has its own
+        snd.sequencer.tempo()                   # whichever that is
+
+    THE COMMON ONE is what makes a drum machine in one app and a bass line
+    in another play together, so it is what nearly every music app wants.
+    Read its tempo and follow it; only a tempo control sets it.
+
+    ONE OF YOUR OWN is for music that belongs to one app: a game's song is
+    at the speed it was written at whatever the machine is doing, and
+    opening the game does not change anybody else's tempo. It takes no
+    more memory or time than sharing, but nothing lines up with it.
+
+    A Group's Seq, Ticks and fade() are on its sequencer. `ticks=` in a
+    send() is on the common one, unless a fourth number names another."""
+
+    def __init__(self, number=0, bpm=None):
+        self.number = number
+        self._bpm = float(bpm or 108.0)     # what bus_seq.c starts at
+        self._anchor = None
+        if number:
+            c_amy.seq_tempo(number, self._bpm)
+
+    def tempo(self, new=None, nudge=0.0):
+        """Read it, or set it, in BPM."""
+        if new is not None:
+            # nudge= runs the clock that much fast or slow without saying
+            # so: how something that keeps it on a beat moves it along
+            # while everyone goes on reading the tempo it really is.
+            if self.number:
+                c_amy.seq_tempo(self.number, new * (1.0 + nudge))
+            else:
+                send(tempo=new * (1.0 + nudge))
+            self._bpm = float(new)
+        return self._bpm
+
+    def tick(self):
+        """Where it is now. A playhead is `(tick() - downbeat) % loop`."""
+        return c_amy.seq_tick(self.number) if self.number else seq_tick()
+
+    def soon(self, offset=0):
+        """The earliest tick a write can land on: synth.soon() has why."""
+        return self.tick() + _LEAD + offset
+
+    def ms_ticks(self, ms):
+        """Milliseconds as ticks at its tempo; synth.ms_ticks()."""
+        return max(1, int(ms * self._bpm * 48.0 / 60000.0 + 0.5))
+
+    def downbeat(self):
+        """The tick everything on it counts bars from: synth.downbeat()."""
+        if self._anchor is None or not self.playing():
+            self._anchor = self.soon()
+        return self._anchor
+
+    def downbeat_tick(self):
+        """The tick bars are counted from, without starting one."""
+        return self._anchor or 0
+
+    def playing(self):
+        """Is there a pattern on it, or a Ticks handler, not muted?"""
+        for a in _owned:
+            if a.kind in ("seq", "ticks") and a.sequencer is self and _plays(a):
+                return True
+        return False
+
+    def __repr__(self):
+        return "<Sequencer %s %.1f BPM>" % (self.number or "common", self._bpm)
+
+
+def _plays(a):
+    """TWO SHAPES COUNT, and the second is easy to miss. A Seq block
+    holding events is a pattern player. A live Ticks handler DECIDES its
+    notes a window at a time and holds the bar just as hard, though its Seq
+    is empty: `oneshot` deliberately records nothing (a replayed past
+    one-shot fires immediately). Without it a generative app playing alone
+    was given a fresh bar at every downbeat(), and a drum machine started
+    over it was off its grid for good."""
+    return not a.muted and (a.kind == "ticks" or (a.kind == "seq"
+                                                  and bool(a._events)))
+
+
+common = Sequencer()
 
 
 def tempo(new=None, nudge=0.0):
-    """The machine's tempo, in BPM — read it, or set it.
+    """The common sequencer's tempo, in BPM: read it, or set it.
 
-    There is only ONE, shared by every app on the clock, which is the
-    point: a drum machine and a bass line loaded together are in sync
-    because they are on the same transport. So a music app should ADOPT
-    this on activate rather than re-assert its own, or switching windows
-    would drag the tempo around."""
-    if new is not None:
-        # nudge= runs the clock that much fast or slow without saying so:
-        # how something that keeps the sequencer on a beat moves it along
-        # while every app goes on reading the tempo it really is.
-        send(tempo=new * (1.0 + nudge))
-        _TEMPO[0] = float(new)
-    return _TEMPO[0]
+    Every app on it shares this one, which is the point: a drum machine
+    and a bass line loaded together are in sync because they are on the
+    same transport. So a music app should ADOPT this on activate rather
+    than re-assert its own, or switching windows would drag the tempo
+    around. An app that wants a tempo to itself has a sequencer to itself:
+    Group(name, bpm=)."""
+    return common.tempo(new, nudge)
 
 
 # ------------------------------------------------------------------- buses
@@ -526,6 +612,7 @@ def _bus_for(name):
     # allocates nothing — amy's config_* only build delay lines when a
     # level goes above 0.
     _bus_fx.pop(b, None)
+    c_amy.seq_tempo(b, 0)       # and it may still have the last one's tempo
     _send_batch([dict(bus=b, reverb=[0]), dict(bus=b, chorus=[0]),
                  dict(bus=b, echo=[0]), dict(bus=b, eq=[0, 0, 0]),
                  dict(bus=b, dist_clip=0, dist_fold=0, dist_crush=0)])
@@ -646,7 +733,6 @@ def _retap():
 
 # --------------------------------------------------------------- downbeat
 _LEAD = 2       # ticks of headroom so a write lands before its first fire
-_anchor = [None]
 
 
 def patch(*msgs):
@@ -794,11 +880,11 @@ def soon(offset=0):
     (`self.ui.after(400, snd.release)`) rather than shortening the
     sound.
     """
-    return seq_tick() + _LEAD + offset
+    return common.soon(offset)
 
 
 def downbeat():
-    """The machine's shared downbeat: the absolute tick every music
+    """The common sequencer's downbeat: the absolute tick every music
     app's step 0 anchors to.
 
     Write a pattern's events at `downbeat() + step * TICK` with
@@ -817,57 +903,35 @@ def downbeat():
     long in the past by the time an app adopts it — the mod arithmetic
     does not care, and a playhead computed as
     (seq_tick() - phase) % loop reads correctly either way."""
-    if _anchor[0] is None or not _seq_playing():
-        _anchor[0] = soon()
-    return _anchor[0]
+    return common.downbeat()
+
+
+def sequencer_of(name):
+    """The sequencer an app is playing from now, or None: it is stopped, or
+    it plays some other way and its tempo has to be listened for. `common`
+    if any of it is on that one."""
+    found = None
+    for a in _owned:
+        if a.owner == name and a.kind in ("seq", "ticks") and _plays(a):
+            if a.sequencer is common:
+                return common
+            found = a.sequencer
+    return found
 
 
 def sequenced(name):
-    """Is this app playing from AMY's sequencer now? Its tempo is tempo()
-    then, and there is nothing to listen for."""
-    for a in _owned:
-        if a.owner == name and not a.muted and (
-                a.kind == "ticks" or (a.kind == "seq" and a._events)):
-            return True
-    return False
+    """Is this app playing from the common sequencer now? Its tempo is
+    tempo() then."""
+    return sequencer_of(name) is common
 
 
 def downbeat_tick():
     """The tick the shared bar counts from, without starting one."""
-    return _anchor[0] or 0
-
-
-def _seq_playing():
-    """Is any sequenced music audible right now? Every music app stops by
-    muting (the sequencer_run rule in send() above), so a muted machine
-    is one whose next start is entitled to restart the bar.
-
-    TWO SHAPES COUNT, and the second is easy to miss. A Seq block holding
-    events is a pattern player — the obvious case. A live Ticks handler
-    is an app that DECIDES its notes a window at a time, and it holds the
-    bar just as hard even though its Seq is empty: `oneshot` deliberately
-    records nothing (a replayed past one-shot fires immediately), so a
-    generative app is invisible to an events-only test.
-
-    That was a real bug rather than a hypothetical. probably_seq is
-    entirely one-shots, so with it playing alone `downbeat()` re-anchored
-    on every call — start gamma9001 over the top and gamma took a fresh
-    bar while probably kept the old one, and the two were off each
-    other's grid for good. The other order worked, which is what made it
-    quiet: probably starting over gamma adopted gamma's anchor correctly,
-    so it looked right exactly half the time."""
-    for a in _owned:
-        if a.muted:
-            continue
-        if a.kind == "seq" and a._events:
-            return True
-        if a.kind == "ticks":
-            return True
-    return False
+    return common.downbeat_tick()
 
 
 def ms_ticks(ms):
-    """Milliseconds as sequencer ticks at the current tempo (48 PPQ).
+    """Milliseconds as ticks of the common sequencer, at its tempo now.
 
     MUSICAL TIME ON PURPOSE, and for a fade that is the point: one
     scheduled in ticks stays glued to the pattern it is fading. For a
@@ -876,7 +940,7 @@ def ms_ticks(ms):
     at 200, so an effect that should always sound the same asks in
     milliseconds HERE, at the moment it plays, rather than storing a
     tick count somebody chose at one tempo."""
-    return max(1, int(ms * _TEMPO[0] * 48.0 / 60000.0 + 0.5))
+    return common.ms_ticks(ms)
 
 
 _ms_ticks = ms_ticks         # the old private name, for anything holding it
@@ -898,9 +962,8 @@ def ticks_ms():
 def seq_tick(bus=0):
     """The C sequencer's current tick (48 PPQ) — where a playhead goes.
 
-    There is a sequencer for every bus (drivers/bus_seq.h). Bus 0's is
-    the machine's, the one `ticks=` schedules on; another bus's count
-    differs only once it has been given a tempo of its own."""
+    With no argument it is the common one's, which `ticks=` schedules
+    on. `snd.sequencer.tick()` is whichever a Group is on."""
     return c_amy.seq_tick(bus)
 
 
@@ -2031,11 +2094,15 @@ class Seq(_Alloc):
     sequencer and unmute() writes it back exactly as it was. AMY's
     sequencer runs in C and does not stop because your app went off
     screen, so deleting really is what deactivate wants — and the
-    remembering is what makes coming back symmetric."""
+    remembering is what makes coming back symmetric.
+
+    It plays on `sequencer`, the common one unless told: a Group's Seq is
+    on the Group's."""
 
     kind = "seq"
 
-    def __init__(self, count, tag=None):
+    def __init__(self, count, tag=None, sequencer=None):
+        self.sequencer = sequencer or common
         top = _LIMITS["slots"]
         base = 0
         for blk in sorted(_seq_blocks(), key=lambda b: b.base):
@@ -2053,9 +2120,15 @@ class Seq(_Alloc):
         # put the one-off cost in the first mute() -- which for a game is
         # the first death frame, i.e. exactly the frame this cache exists
         # to protect. Construction is not in anyone's frame.
-        self._clears = [_message(ticks=[0, 0, t])
+        self._clears = [_message(ticks=self._at(0, 0, t))
                         for t in range(base, base + count)]
         _Alloc.__init__(self, tag)
+
+    def _at(self, tick, period, tag):
+        """The schedule, with the bus on the end where it is not the
+        common one's."""
+        n = self.sequencer.number
+        return [tick, period, tag, n] if n else [tick, period, tag]
 
     def slot(self, i):
         """The AMY tag for index i."""
@@ -2122,7 +2195,7 @@ class Seq(_Alloc):
         # MUST be a list: amy's wire encoder str()s a tuple whole and the
         # parser then reads garbage. And it must be THREE values -- see
         # _build.
-        _send(ticks=[0, 0, self.slot(i)])
+        _send(ticks=self._at(0, 0, self.slot(i)))
 
     def clear_all(self):
         self._check()
@@ -2160,8 +2233,8 @@ class Seq(_Alloc):
         delete on mute(), so the tag is never left off.
         """
         head = dict(msgs[0])
-        head["ticks"] = [tick % period if period else tick, period,
-                         self.slot(i)]
+        head["ticks"] = self._at(tick % period if period else tick, period,
+                                 self.slot(i))
         wire = _message(**head)
         for m in msgs[1:]:
             wire += _message(**m)
@@ -2284,7 +2357,8 @@ class Ticks(_Alloc):
 
     kind = "ticks"
 
-    def __init__(self, fn, ahead=48, tag=None):
+    def __init__(self, fn, ahead=48, tag=None, sequencer=None):
+        self.sequencer = sequencer or common
         # A lookahead shorter than the write lead is not a lookahead: the
         # event would land at or behind the tick it was written for.
         if ahead <= _LEAD:
@@ -2292,13 +2366,13 @@ class Ticks(_Alloc):
         self.fn = fn
         self.ahead = int(ahead)
         # The first tick this handler has NOT yet been asked about.
-        self.next = soon()
+        self.next = self.sequencer.soon()
         _Alloc.__init__(self, tag)
 
     def _poll(self):
         if self.muted:
             return
-        now = seq_tick()
+        now = self.sequencer.tick()
         target = now + self.ahead
         if target <= self.next:
             return
@@ -2324,7 +2398,7 @@ class Ticks(_Alloc):
         self.fn(t0, target)
 
     def _unmute(self):
-        self.next = soon()
+        self.next = self.sequencer.soon()
 
     def _release(self):
         self.fn = None
@@ -2361,6 +2435,9 @@ def resync():
         if a.live:
             a._resync()
             n += 1
+    for q in [common] + [g._seqr for g in _groups.values()
+                         if g._seqr is not None]:
+        q.tempo(q._bpm)
     _apply_master()
     return n
 
@@ -2434,13 +2511,33 @@ class Group:
         snd.fade(400)                    # fade this app out, in C
 
     Everything else on the machine is untouched — the FX rack an app
-    draws is its own now, not a fight over one global reverb."""
+    draws is its own now, not a fight over one global reverb.
 
-    def __init__(self, name):
+    And it plays on a sequencer: the common one, or with `bpm=` one of its
+    own at that tempo. `sequencer=` is another Group's, for an app with two
+    Groups in one song. See Sequencer."""
+
+    def __init__(self, name, bpm=None, sequencer=None):
         self.name = _unique_group(name)
         self.owner = _owner[0]   # the app whose code made this; see owner()
         _groups[self.name] = self
         self._fadeseq = None
+        self._bpm = bpm
+        self._shares = sequencer
+        self._seqr = None        # its own, once it has been asked for
+
+    @property
+    def sequencer(self):
+        """The one this group plays on. Its own is its bus's, so it is
+        made with the bus, and with none to be had it is the common one."""
+        if self._bpm is None:
+            return self._shares or common
+        b = _bus_for(self.name)
+        if b is None:
+            return common
+        if self._seqr is None or self._seqr.number != b:
+            self._seqr = Sequencer(b, self._bpm)
+        return self._seqr
 
     def bus(self):
         """This group's own bus number, allocated on first ask (or None
@@ -2476,11 +2573,12 @@ class Group:
         if b is None:
             return
         if self._fadeseq is None or not self._fadeseq.live:
-            self._fadeseq = Seq(_FADE_STEPS, tag=self.name)
+            self._fadeseq = Seq(_FADE_STEPS, self.name,
+                                sequencer=self.sequencer)
         frm = _busvols.get(self.name, 1.0)
         _busvols[self.name] = float(to)
-        now = seq_tick()
-        total = _ms_ticks(ms)
+        now = self.sequencer.tick()
+        total = self.sequencer.ms_ticks(ms)
         for k in range(_FADE_STEPS):
             f = (k + 1.0) / _FADE_STEPS
             self._fadeseq.oneshot(
@@ -2503,10 +2601,10 @@ class Group:
         return Oscs(count, self.name, oneshot)
 
     def Seq(self, count):
-        return Seq(count, self.name)
+        return Seq(count, self.name, sequencer=self.sequencer)
 
     def Ticks(self, fn, ahead=48):
-        return Ticks(fn, ahead, self.name)
+        return Ticks(fn, ahead, self.name, sequencer=self.sequencer)
 
     def owned(self):
         return owned(self.name)
@@ -2519,7 +2617,7 @@ class Group:
 
     def release(self):
         release_tag(self.name)
-        self._fadeseq = None
+        self._fadeseq = self._seqr = None
         if _groups.get(self.name) is self:
             del _groups[self.name]
 
@@ -2662,7 +2760,8 @@ def reset():
         c_bus.tap(n, 0)         # C may still hold the last session's
     _bus_warned[0] = False
     _MASTER[0] = 1.0
-    _anchor[0] = None
+    common._anchor = None
+    common._bpm = c_amy.seq_tempo(0) or 108.0   # C kept it across a Ctrl-D
     for g in {spec[0]: 1 for spec in _cv_triggers.values()}:
         _wire.send(cv_trigger="%d" % g)     # amy still holds last session's
     _cv_triggers.clear()
