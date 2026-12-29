@@ -5,6 +5,18 @@ battery) around the Elecrow board, with an analog stick in the left grip and fou
 right, read by a small case PCB on the board's case connector (U26). The concept is in
 [`../case_concept.md`](../case_concept.md).
 
+**There are two designs here.** `case.py` is the first: 24.5 mm thick, for the first sample board,
+printed and fitted. `case_v2.py` is the second: 18.8 mm thick, for the V0.2 board, with round
+grips, a battery pocket and a thinner kickstand. It passes its collision check and has **not been
+printed**. [`designer_brief.md`](designer_brief.md) hands it to a mechanical designer.
+
+```
+freecadcmd case_v2.py                  # the second design -> out_v2/, and its collision check
+CASE_OUT=out_v2 freecadcmd render.py   # its pictures -> out_v2/view_*.png
+```
+
+Everything below is about the first design.
+
 ```
 freecadcmd measure.py   # list every part in Elecrow's STEP with its bounding box -> out/parts.tsv
 freecadcmd case.py      # build both shells into out/, and check nothing collides

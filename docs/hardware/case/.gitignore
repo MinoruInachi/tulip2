@@ -11,3 +11,4 @@ out/*.txt
 pcb/*-backups
 pcb/*.kicad_prl
 pcb/fp-info-cache
+out_v2/*.stl

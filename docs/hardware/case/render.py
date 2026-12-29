@@ -3,7 +3,7 @@
 # of a few very large flat ones, so it drew the inside through the outside.
 import os, numpy as np, Mesh
 from PIL import Image, ImageDraw
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.environ.get("CASE_OUT", "out"))
 COL = {"front": (217, 212, 203), "back": (120, 116, 150), "board": (46, 125, 70), "lcd": (28, 32, 40),
        "battery": (185, 188, 196), "controls": (192, 57, 43),
        "kickstand": (230, 150, 40), "kickstand_open": (230, 150, 40)}
@@ -61,9 +61,9 @@ view(ALL, -28, 14, "view_front.png", "front (jacks on the right, USB-C on the le
 view(ALL, -75, 8, "view_usb_side.png", "USB-C side")
 view(ALL, 75, 8, "view_jack_side.png", "jack side")
 view(ALL, 152, 14, "view_back.png", "back")
-view(ALL, 215, 22, "view_back_usb.png", "back, jack side nearest: the notch in the far top corner is the power slider well")
+view(ALL, 215, 22, "view_back_usb.png", "back, jack side nearest")
 view(OPEN, 152, 14, "view_stand_open.png", "back, stand swung out 35 degrees")
-view(OPEN, 100, 6, "view_stand_side.png", "from the jack side, stand out")
+view(OPEN, 100, 6, "view_stand_side.png", "from the side, stand swung out 35 degrees")
 view(["front", "board", "lcd", "battery", "controls"], 152, 18, "view_back_open.png", "back shell off")
 view(ALL, -40, 18, "view_exploded.png", "exploded", scale=2.6,
      explode={"front": -70, "lcd": -40, "controls": -25, "board": 0, "battery": 30, "back": 75, "kickstand": 105})
