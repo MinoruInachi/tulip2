@@ -81,21 +81,23 @@ ui.start("player")
 app = sys.modules["player"].APP
 drive(0.2)
 F, L = app.files, app.plays
+pl = sys.modules["player"]
+Z = pl.F            # the app's own fit: its 1024x546 numbers on this screen
 
 
 def row(rows, name, minus=False):
     """The middle of the row that says that."""
     k = [t for t, _f in rows.items].index(name)
-    x = rows.x + (rows.w - 24 - 4 - 24 if minus else 120)
-    return x, rows.y + (k - rows.top) * 40 + 20
+    x = rows.x + (rows.w - pl.BAR_W - Z(4) - Z(24) if minus else Z(120))
+    return x, rows.y + (k - rows.top) * pl.ROW_H + pl.ROW_H // 2
 
 
 def names(rows):
     return [t for t, _f in rows.items]
 
 
-ADD = (F.x + 100, ui.APP_H - 30)
-PLAY = (F.x + F.w - 100, ui.APP_H - 30)
+ADD = (F.x + Z(100), ui.APP_H - pl.PAD - pl.BTN_H // 2)
+PLAY = (F.x + F.w - Z(100), ui.APP_H - pl.PAD - pl.BTN_H // 2)
 
 check("it opens at the root, folders and sounds and nothing else",
       app.here == root and "songs" in names(F) and "long.wav" in names(F)
@@ -121,9 +123,9 @@ check("one that will not play says so", "bad.mp3" in app.shown
 many = type(F)(app, 0, 0, 300, 4, lambda k: hits.append(k))
 hits = []
 many.set([("%d" % i, None) for i in range(1000)])
-touch(100, 150, 100, 30)
+touch(100, Z(150), 100, Z(30))
 check("a drag scrolls and does not tap", many.top == 3 and not hits, (many.top, hits))
-touch(100, 50)
+touch(100, Z(50))
 check("a tap taps", hits == [4], hits)
 for g in many.rows:
     g[0].destroy()
@@ -169,9 +171,9 @@ else:
     surfer._key(surfer.KEY_TEXT, " ", False)
     drive(0.2)
     check("space pauses", not t.playing and app.ours() is t)
-    touch(22 + 68 + 30, 10 + 56 + 25)
+    touch(pl.PAD + Z(12 + 68 + 30), pl.PAD + Z(56 + 25))
     check("the play button goes on", t.playing)
-    touch(22 + 68 * 2 + 30, 10 + 56 + 25)
+    touch(pl.PAD + Z(12 + 68 * 2 + 30), pl.PAD + Z(56 + 25))
     check("stop stops", app.ours() is None and audiofile.current() is None)
 
     touch(*row(L, "a.wav"))

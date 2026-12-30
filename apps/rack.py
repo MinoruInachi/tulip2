@@ -94,6 +94,7 @@ except ImportError:
     c_usb = None
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 amy = synth.amy
 
 C_BG = surfer.rgb(24, 22, 28)
@@ -109,14 +110,14 @@ COLOURS = (surfer.rgb(96, 160, 255), surfer.rgb(120, 200, 120),
                  surfer.rgb(210, 120, 255), surfer.rgb(255, 150, 90),
                  surfer.rgb(240, 210, 80))
 
-KNOB = 52              # the knob's size; 7.8 mm on the panel
-GAP = 20               # between knobs in a plate
-SWITCH_W = 74          # a column of checkboxes beside an effect's knobs
-SYNC_W = 116           # the note buttons beside the echo's
-PAD = 10
-MENU_W = 400
-BIG = 64               # volume and dry/wet
-TOP_H = 132            # the bus's own plate, along the top
+KNOB = F(52)             # the knob's size; 7.8 mm on the panel
+GAP = F(20)              # between knobs in a plate
+SWITCH_W = F(74)         # a column of checkboxes beside an effect's knobs
+SYNC_W = F(116)          # the note buttons beside the echo's
+PAD = F(10)
+MENU_W = F(400)
+BIG = F(64)              # volume and dry/wet
+TOP_H = F(132)           # the bus's own plate, along the top
 
 
 def _log(v, lo, hi):
@@ -411,15 +412,15 @@ class BeatView:
     sequencer's own beats and bars, for a bus that plays from one or leads
     it, so the two can be told apart."""
 
-    BOX = 30
+    BOX = F(30)
     BEATS = 16
-    TALL = 46           # the sound; the sequencer's marks are under it
-    H = 58
+    TALL = F(46)        # the sound; the sequencer's marks are under it
+    H = F(58)
 
     def __init__(self, scr, x, y, w):
         self.boxes = []
         for i in range(4):
-            bx = x + i * (self.BOX + 4)
+            bx = x + i * (self.BOX + F(4))
             img = surfer.image_new(self.BOX, self.TALL, 0)
             scr.own(img)
             s = surfer.sprite(img, bx, y)
@@ -429,11 +430,11 @@ class BeatView:
             scr.add(lab)
             self.boxes.append([img, s, None])
         x0 = x
-        x += 4 * (self.BOX + 4) + 6
+        x += 4 * (self.BOX + F(4)) + F(6)
         scr.add(surfer.label("ahead by", x, y, C_DIM, ui.FONT_SMALL))
-        self.ahead = surfer.label("100%", x, y + 17, C_INK, ui.FONT_MID)
+        self.ahead = surfer.label("100%", x, y + F(17), C_INK, ui.FONT_MID)
         scr.add(self.ahead)
-        x += 62
+        x += F(62)
         self.beat_w = (w - (x - x0)) // self.BEATS
         self.w = self.beat_w * self.BEATS
         self.img = surfer.image_new(self.w, self.H, 0)
@@ -560,7 +561,7 @@ class Rack(ui.App):
 
         # the effects: one plate each, knobs in a row
         top = PAD + TOP_H + PAD
-        plate_h = KNOB + 82
+        plate_h = KNOB + F(82)
         x = PAD
         self.knobs = {}
         self.switches = {}
@@ -572,48 +573,48 @@ class Rack(ui.App):
                 x = PAD
                 top += plate_h + PAD
             self.ui.add(surfer.rect(x, top, pw, plate_h, C_PLATE))
-            self.ui.add(surfer.rect(x, top, pw, 4, COLOURS[pi % len(COLOURS)]))
+            self.ui.add(surfer.rect(x, top, pw, F(4), COLOURS[pi % len(COLOURS)]))
             # the whole top of the plate is the checkbox, as far as a
             # finger is concerned
             head = surfer.group(x, top)
-            head.set_clip(pw, 42)
-            head.add(surfer.label(name, 44, 12, C_HEAD, ui.FONT_MID))
+            head.set_clip(pw, F(42))
+            head.add(surfer.label(name, F(44), F(12), C_HEAD, ui.FONT_MID))
             head.on_touch = self._headed(name)
             self.ui.add(head)
-            cb = surfer.checkbox(x + 8, top + 8)
+            cb = surfer.checkbox(x + F(8), top + F(8))
             cb.callback = self._ticked(name)
             self.ui.add(cb)
             self.ticks[name] = cb
             kx = x + GAP
             for kname, key, fn, init, show in knobs:
-                self.ui.add(surfer.label(kname, kx, top + 42, C_DIM, ui.FONT_SMALL))
-                k = surfer.knob(kx, top + 60, KNOB)
+                self.ui.add(surfer.label(kname, kx, top + F(42), C_DIM, ui.FONT_SMALL))
+                k = surfer.knob(kx, top + F(60), KNOB)
                 k.value = init
                 k.callback = self._turned(key)
                 self.ui.add(k)
-                out = surfer.label(show(fn(init)), kx, top + 60 + KNOB + 2, C_INK, ui.FONT_SMALL)
+                out = surfer.label(show(fn(init)), kx, top + F(60) + KNOB + F(2), C_INK, ui.FONT_SMALL)
                 self.ui.add(out)
                 self.knobs[key] = k
                 self.outs[key] = out
                 kx += KNOB + GAP
             for si, (sname, skey) in enumerate(sw):
-                sy_ = top + 50 + si * 40
+                sy_ = top + F(50) + si * F(40)
                 cb = surfer.checkbox(kx, sy_)
                 cb.callback = self._switched(skey)
                 self.ui.add(cb)
-                self.ui.add(surfer.label(sname, kx + 34, sy_ + 6, C_INK, ui.FONT_SMALL))
+                self.ui.add(surfer.label(sname, kx + F(34), sy_ + F(6), C_INK, ui.FONT_SMALL))
                 self.switches[skey] = cb
             if name == "echo":
-                self.build_sync(kx, top + 42)
+                self.build_sync(kx, top + F(42))
             x += pw + PAD
 
         note_y = top + plate_h + PAD
-        self.sum = surfer.label("", PAD, note_y + 4, C_DIM, ui.FONT_MID)
+        self.sum = surfer.label("", PAD, note_y + F(4), C_DIM, ui.FONT_MID)
         self.ui.add(self.sum)
-        by = note_y + 32
+        by = note_y + F(32)
         self.beats = (BeatView(self.ui, PAD, by, W - 2 * PAD)
-                      if by + BeatView.H + 2 <= H and W >= 800 else None)
-        self.note = surfer.label("", PAD + 12 + MENU_W + 20, PAD + 60, C_WARN, ui.FONT_SMALL)
+                      if by + BeatView.H + F(2) <= H and W >= 800 else None)
+        self.note = surfer.label("", PAD + F(12) + MENU_W + F(20), PAD + F(60), C_WARN, ui.FONT_SMALL)
         self.ui.add(self.note)
         # Where the host has a microphone, turning it on is the host's: the
         # checkbox under the web page's window, the Devices menu on a mac.
@@ -643,23 +644,23 @@ class Rack(ui.App):
         self.seq_barred = False         # its bar has been put on the song's
         self.seq_sure = 0               # looks in a row the bar was sure
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, TOP_H, C_PLATE))
-        self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, 4, C_HEAD))
-        self.build_tempo(PAD + 82)
+        self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, F(4), C_HEAD))
+        self.build_tempo(PAD + F(82))
 
         self.mains = {}
-        x = W - PAD - 12 - 2 * (BIG + 24) + 12
+        x = W - PAD - F(12) - 2 * (BIG + F(24)) + F(12)
         for name, fn in (("volume", self.on_volume), ("dry/wet", self.on_mix)):
-            self.ui.add(surfer.label(name, x + 4, PAD + 14, C_DIM, ui.FONT_SMALL))
-            k = surfer.knob(x, PAD + 32, BIG)
+            self.ui.add(surfer.label(name, x + F(4), PAD + F(14), C_DIM, ui.FONT_SMALL))
+            k = surfer.knob(x, PAD + F(32), BIG)
             k.callback = fn
             self.ui.add(k)
-            out = surfer.label("", x + 4, PAD + 32 + BIG + 4, C_INK, ui.FONT_SMALL)
+            out = surfer.label("", x + F(4), PAD + F(32) + BIG + F(4), C_INK, ui.FONT_SMALL)
             self.ui.add(out)
             self.mains[name] = (k, out)
-            x += BIG + 24
-        x = PAD + 12 + MENU_W + 20
-        self.vu = vumeter.Meter(self.ui, x, PAD + 14,
-                                W - PAD - 12 - 2 * (BIG + 24) - 8 - x, C_PLATE, C_DIM)
+            x += BIG + F(24)
+        x = PAD + F(12) + MENU_W + F(20)
+        self.vu = vumeter.Meter(self.ui, x, PAD + F(14),
+                                W - PAD - F(12) - 2 * (BIG + F(24)) - F(8) - x, C_PLATE, C_DIM)
 
     def build_tempo(self, y):
         """The row about tempo. Which of the three it is depends on what the
@@ -671,28 +672,28 @@ class Rack(ui.App):
                 ("free", "use this bus's tempo for the common sequencer:", "000.0 BPM"),
                 ("common", "Bus synced to common sequencer:", "000.0 BPM"),
                 ("own", "Bus synced to their own sequencer:", "000.0 BPM")):
-            g = surfer.group(PAD + 12, y)
+            g = surfer.group(PAD + F(12), y)
             x = 0
             if kind == "free":
                 self.lead_box = surfer.checkbox(0, 0)
                 self.lead_box.callback = self.set_lead
                 g.add(self.lead_box)
-                x = 38
-            lab = surfer.label(text, x, 4, C_INK, ui.FONT_MID)
+                x = F(38)
+            lab = surfer.label(text, x, F(4), C_INK, ui.FONT_MID)
             g.add(lab)
-            x += lab.w + 16
-            out = surfer.label(wide, x, -3, C_HEAD, ui.FONT_BIG)
+            x += lab.w + F(16)
+            out = surfer.label(wide, x, F(-3), C_HEAD, ui.FONT_BIG)
             g.add(out)
-            x += out.w + 12
+            x += out.w + F(12)
             out.set_text("")
             for t, cb in {"free": (("/2", self._timesed(0.5)), ("x2", self._timesed(2.0)),
                                    ("bar>", self._bar_later)),
                           "common": (("-", self._stepped(-1)), ("+", self._stepped(1)))
                           }.get(kind, ()):
-                b = surfer.button(x, -6, 52, 40, t)
+                b = surfer.button(x, F(-6), F(52), F(40), t)
                 b.callback = cb
                 g.add(b)
-                x += 60
+                x += F(60)
             g.hidden = True
             self.ui.add(g)
             self.rows[kind] = (g, out)
@@ -702,9 +703,9 @@ class Rack(ui.App):
         is lit is the one it follows; press it again to let go."""
         self.ui.add(surfer.label("sync to tempo", x, y, C_DIM, ui.FONT_SMALL))
         self.notes = []
-        bw, bh = (SYNC_W - 20) // 2, 31
+        bw, bh = (SYNC_W - F(20)) // 2, F(31)
         for i, text in enumerate(NOTES):
-            g = surfer.group(x + (i % 2) * (bw + 6), y + 18 + (i // 2) * (bh + 4))
+            g = surfer.group(x + (i % 2) * (bw + F(6)), y + F(18) + (i // 2) * (bh + F(4)))
             g.set_clip(bw, bh)
             r = surfer.rect(0, 0, bw, bh, C_OFF)
             g.add(r)
@@ -1015,7 +1016,7 @@ class Rack(ui.App):
             self.names = names
             # the one thing on the screen everything else is about, so big
             surfer.widget_font(ui.FONT_BIG)
-            self.menu = surfer.dropdown(PAD + 12, PAD + 18, MENU_W,
+            self.menu = surfer.dropdown(PAD + F(12), PAD + F(18), MENU_W,
                                         [n or "audio input" for n in names])
             surfer.widget_font(ui.FONT_SMALL)
             self.menu.callback = self._picked

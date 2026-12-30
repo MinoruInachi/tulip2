@@ -28,6 +28,7 @@ import ui
 import vumeter
 
 W, H = ui.W, ui.APP_H
+F = ui.fit        # a length from the 1024x546 layout, on this screen
 
 C_BG = surfer.rgb(24, 22, 28)
 C_PLATE = surfer.rgb(38, 36, 46)
@@ -40,12 +41,12 @@ C_DIM = surfer.rgb(150, 146, 160)
 C_HEAD = surfer.rgb(255, 196, 96)
 C_WARN = surfer.rgb(255, 140, 80)
 
-PAD = 10
-TOP_H = 164             # the transport's plate
-ROW_H = 40              # 6 mm on the panel
-BTN_H = 44
+PAD = F(10)
+TOP_H = F(164)            # the transport's plate
+ROW_H = F(40)             # 6 mm on the panel
+BTN_H = F(44)
 BAR_W = 24
-MINUS_W = 48
+MINUS_W = F(48)
 KINDS = (".mp3", ".wav", ".wave", ".aif", ".aiff", ".aifc")
 
 
@@ -70,22 +71,22 @@ class Rows:
         self.rows = []
         self.drag = None
         folder, page = ui.file_icons()
-        inner = w - BAR_W - 4
+        inner = w - BAR_W - F(4)
         for i in range(n):
             g = surfer.group(x, y + i * ROW_H)
             g.set_clip(inner, ROW_H - 2)
             bg = surfer.rect(0, 0, inner, ROW_H - 2, C_ROW[0])
             g.add(bg)
             pics = []
-            tx = 10
+            tx = F(10)
             if minus is None and folder is not None:
                 for img in (page, folder):
-                    s = surfer.sprite(img, 8, (ROW_H - 2 - img.h) // 2)
+                    s = surfer.sprite(img, F(8), (ROW_H - 2 - img.h) // 2)
                     g.add(s)
                     pics.append(s)
-                tx = 16 + folder.w
+                tx = F(16) + folder.w
             box = surfer.group(tx, 0)
-            box.set_clip(inner - tx - (MINUS_W + 4 if minus else 6), ROW_H - 2)
+            box.set_clip(inner - tx - (MINUS_W + F(4) if minus else F(6)), ROW_H - 2)
             lab = surfer.label("", 0, 0, C_INK, ui.FONT_MID)
             lab.y_pos = (ROW_H - 2 - lab.h) // 2
             box.add(lab)
@@ -94,8 +95,8 @@ class Rows:
             if minus is not None:
                 m = surfer.group(inner - MINUS_W, 0)
                 m.set_clip(MINUS_W, ROW_H - 2)
-                m.add(surfer.rect(3, 3, MINUS_W - 6, ROW_H - 8, C_BTN))
-                m.add(surfer.rect(MINUS_W // 2 - 8, ROW_H // 2 - 3, 16, 3, C_INK))
+                m.add(surfer.rect(F(3), F(3), MINUS_W - F(6), ROW_H - F(8), C_BTN))
+                m.add(surfer.rect(MINUS_W // 2 - F(8), ROW_H // 2 - F(3), F(16), F(3), C_INK))
                 m.on_touch = self._minused(i)
                 g.add(m)
             app.ui.add(g)
@@ -174,35 +175,35 @@ class Player(ui.App):
 
         # ---- the top
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, TOP_H, C_PLATE))
-        self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, 4, C_HEAD))
-        x0, x1 = PAD + 12, W - PAD - 12
-        self.time = surfer.label("00:00 / 00:00", 0, PAD + 18, C_DIM, ui.FONT_MID)
+        self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, F(4), C_HEAD))
+        x0, x1 = PAD + F(12), W - PAD - F(12)
+        self.time = surfer.label("00:00 / 00:00", 0, PAD + F(18), C_DIM, ui.FONT_MID)
         tw = self.time.w
         self.time.x_pos = x1 - tw
         self.ui.add(self.time)
-        box = surfer.group(x0, PAD + 10)
-        box.set_clip(x1 - tw - 16 - x0, 40)
+        box = surfer.group(x0, PAD + F(10))
+        box.set_clip(x1 - tw - F(16) - x0, F(40))
         self.title = surfer.label("", 0, 0, C_INK, ui.FONT_BIG)
         box.add(self.title)
         self.ui.add(box)
 
-        y = PAD + 56
+        y = PAD + F(56)
         x = x0
         self.pics = {}
         for what, fn in (("prev", self.prev), ("play", self.toggle),
                          ("stop", self.stop), ("next", self.next)):
-            self._button(x, y, 62, 50, what, fn)
-            x += 68
-        vol = 190
-        self.ui.add(surfer.label("volume", x1 - vol, y - 2, C_DIM, ui.FONT_SMALL))
-        self.vol_out = surfer.label("100%", x1 - 34, y - 2, C_INK, ui.FONT_SMALL)
+            self._button(x, y, F(62), F(50), what, fn)
+            x += F(68)
+        vol = F(190)
+        self.ui.add(surfer.label("volume", x1 - vol, y - F(2), C_DIM, ui.FONT_SMALL))
+        self.vol_out = surfer.label("100%", x1 - F(34), y - F(2), C_INK, ui.FONT_SMALL)
         self.ui.add(self.vol_out)
-        self.vol = surfer.slider(x1 - vol, y + 14, vol, 36)
+        self.vol = surfer.slider(x1 - vol, y + F(14), vol, F(36))
         self.vol.callback = self.set_volume
         self.ui.add(self.vol)
-        x += 14
-        self.vu = vumeter.Meter(self.ui, x, y + 1, x1 - vol - 20 - x, C_PLATE, C_DIM)
-        self.pos = surfer.slider(x0, PAD + TOP_H - 46, x1 - x0, 36)
+        x += F(14)
+        self.vu = vumeter.Meter(self.ui, x, y + F(1), x1 - vol - F(20) - x, C_PLATE, C_DIM)
+        self.pos = surfer.slider(x0, PAD + TOP_H - F(46), x1 - x0, F(36))
         self.pos.callback = self._seek
         self.ui.add(self.pos)
 
@@ -214,16 +215,16 @@ class Player(ui.App):
         self.ui.add(self.where)
         self.count = surfer.label("", rx, top, C_HEAD, ui.FONT_MID)
         self.ui.add(self.count)
-        ly = top + 28
-        n = (H - PAD - BTN_H - 8 - ly) // ROW_H
+        ly = top + F(28)
+        n = (H - PAD - BTN_H - F(8) - ly) // ROW_H
         self.files = Rows(self, PAD, ly, lw, n, self.choose)
         self.plays = Rows(self, rx, ly, lw, (H - PAD - ly) // ROW_H,
                           self.play_at, self.remove)
         by = H - PAD - BTN_H
-        b = surfer.button(PAD, by, lw // 2 - 4, BTN_H, "Add to playlist")
+        b = surfer.button(PAD, by, lw // 2 - F(4), BTN_H, "Add to playlist")
         b.callback = lambda _on: self.add()
         self.ui.add(b)
-        b = surfer.button(PAD + lw // 2 + 4, by, lw - lw // 2 - 4, BTN_H, "Play")
+        b = surfer.button(PAD + lw // 2 + F(4), by, lw - lw // 2 - F(4), BTN_H, "Play")
         b.callback = lambda _on: self.play_chosen()
         self.ui.add(b)
 
@@ -248,17 +249,17 @@ class Player(ui.App):
             self.ui.own(img)
             img.fill(C_BTN)
             if sign == "play":
-                img.poly([(cx - 9, cy - 12), (cx + 12, cy), (cx - 9, cy + 12)], C_INK)
+                img.poly([(cx - F(9), cy - F(12)), (cx + F(12), cy), (cx - F(9), cy + F(12))], C_INK)
             elif sign == "pause":
-                img.fill(C_INK, cx - 10, cy - 11, 7, 22)
-                img.fill(C_INK, cx + 3, cy - 11, 7, 22)
+                img.fill(C_INK, cx - F(10), cy - F(11), F(7), F(22))
+                img.fill(C_INK, cx + F(3), cy - F(11), F(7), F(22))
             elif sign == "stop":
-                img.fill(C_INK, cx - 10, cy - 10, 20, 20)
+                img.fill(C_INK, cx - F(10), cy - F(10), F(20), F(20))
             else:
                 d = 1 if sign == "next" else -1
-                img.poly([(cx - 9 * d, cy - 11), (cx + 7 * d, cy),
-                          (cx - 9 * d, cy + 11)], C_INK)
-                img.fill(C_INK, cx + 7 if d > 0 else cx - 11, cy - 11, 4, 22)
+                img.poly([(cx - F(9) * d, cy - F(11)), (cx + F(7) * d, cy),
+                          (cx - F(9) * d, cy + F(11))], C_INK)
+                img.fill(C_INK, cx + F(7) if d > 0 else cx - F(11), cy - F(11), F(4), F(22))
             s = surfer.sprite(img, 0, 0)
             s.hidden = sign == "pause"
             g.add(s)

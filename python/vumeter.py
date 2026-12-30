@@ -19,8 +19,11 @@ import ui
 SEGS = 28               # 1.5 dB each
 TOP_DB = 6.0            # ...ending here. Past 0 is more than AMY can play
 FALL = 30.0             # dB a second
-BAR_H = 14
-H = 2 * BAR_H + 20
+F = ui.fit        # a length from the 1024x546 layout, on this screen
+BAR_H = F(14)
+GAP = F(20)             # between the rows, room for the scale
+LAB_W = F(16)           # the L and R
+H = 2 * BAR_H + GAP
 
 
 class Meter:
@@ -29,7 +32,7 @@ class Meter:
         self.db = [-99.0, -99.0]
         self.at = time.ticks_ms()
         self.bars = []
-        self.seg = seg = (w - 16) // SEGS
+        self.seg = seg = (w - LAB_W) // SEGS
         if seg < 4:
             return                      # no room: a narrow screen
         lit, dark = [surfer.image_new(SEGS * seg, BAR_H, 0) for _ in (0, 1)]
@@ -42,20 +45,20 @@ class Meter:
                 r, g, b = ((240, 60, 50) if top > 0 else
                            (240, 200, 60) if top > -9 else (70, 200, 80))
                 img.fill(surfer.rgb(int(r * by), int(g * by), int(b * by)),
-                         i * seg, 0, seg - 2, BAR_H)
+                         i * seg, 0, seg - F(2), BAR_H)
         for c, name in enumerate("LR"):
-            by = y + c * (BAR_H + 20)
+            by = y + c * (BAR_H + GAP)
             scr.add(surfer.label(name, x, by - 1, ink, ui.FONT_SMALL))
-            scr.add(surfer.sprite(dark, x + 16, by))
-            s = surfer.sprite(lit, x + 16, by)
+            scr.add(surfer.sprite(dark, x + LAB_W, by))
+            s = surfer.sprite(lit, x + LAB_W, by)
             s.hidden = True
             scr.add(s)
             self.bars.append(s)
         for db in (-30, -20, -10, -5, 0, 5):
             lab = surfer.label("%+d" % db if db > 0 else "%d" % db, 0,
-                               y + BAR_H + 2, ink, ui.FONT_SMALL)
+                               y + BAR_H + F(2), ink, ui.FONT_SMALL)
             at = SEGS + (db - TOP_DB) / 1.5
-            lab.x_pos = int(x + 16 + at * seg - lab.w / 2)
+            lab.x_pos = int(x + LAB_W + at * seg - lab.w / 2)
             scr.add(lab)
 
     def show(self, left, right):
