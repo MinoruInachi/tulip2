@@ -325,9 +325,9 @@ static void tick(int bus) {
     if (due != due_stack) free(due);
 }
 
-void seq_block_start(void) {
+void seq_block_start(uint64_t sample_time) {
     if (seqs == NULL) return;
-    uint64_t now = now_q16();
+    uint64_t now = sample_time << 16;
     /* AMY's clock went back: RESET_TIMEBASE. That restarts the bar for
      * everyone, so every count goes to zero with it. */
     bool rebased = now < last_now_q16;
