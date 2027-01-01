@@ -1681,6 +1681,12 @@ whether or not you play the Tap, and takes nothing if you do not. The
 tempo is 0 for the first few seconds. If `synth.sequencer_of(name)` is
 not None the app plays from a sequencer, and `.tempo()` on that is exact.
 
+`t.bar()` is its guess at the bar: `(one, confidence, sums)`. The beat `beat()`
+gives `next_ms` for is number `beats`, and it starts a bar when
+`(beats - one) % 4 == 0`. It is a guess from where the bass and the loud
+onsets fall, often two beats out, and under 0.1 it means nothing: give
+the user a way to correct it. `c_amy.bar()` is the same for the input.
+
 `"REPL"` is whatever was played at the prompt, and anything on AMY's shared
 bus, which is where a MIDI keyboard plays.
 
@@ -2194,6 +2200,7 @@ c_amy.spectrum(64)    # (left, right): 0..255 each (dB), up to 128 bins
 c_amy.blocks()        # blocks rendered: a clock (689 a second)
 c_amy.beat()          # beat tracking on the audio input: (beats, bpm, confidence,
                       #   last_ms, next_ms, onsets, level, now_ms)
+c_amy.bar()           # ...and its guess at the bar: (one, confidence, sums)
 ```
 
 `levels()` catches every peak between frames, which a per-frame sample

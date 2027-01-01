@@ -466,6 +466,13 @@ static mp_obj_t c_amy_beat(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_beat_obj, c_amy_beat);
 
+/* c_amy.bar() -> bt_bar()'s three: which beat is a bar's first. */
+static mp_obj_t c_amy_bar(void)
+{
+    return bt_bar(&bt_in);
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_bar_obj, c_amy_bar);
+
 static mp_obj_t c_amy_beat_reset(void)
 {
     bt_reset(&bt_in);
@@ -494,6 +501,7 @@ static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_overloads_obj, c_amy_overloads);
     {MP_ROM_QSTR(MP_QSTR_blocks), MP_ROM_PTR(&c_amy_blocks_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_overloads), MP_ROM_PTR(&c_amy_overloads_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_beat), MP_ROM_PTR(&c_amy_beat_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_bar), MP_ROM_PTR(&c_amy_bar_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_beat_reset), MP_ROM_PTR(&c_amy_beat_reset_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_tap_source), MP_ROM_PTR(&c_amy_tap_source_obj)},
 

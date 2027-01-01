@@ -259,6 +259,15 @@ static mp_obj_t c_bus_beat(mp_obj_t slot)
 }
 static MP_DEFINE_CONST_FUN_OBJ_1(c_bus_beat_obj, c_bus_beat);
 
+static mp_obj_t c_bus_bar(mp_obj_t slot)
+{
+    int s = mp_obj_get_int(slot);
+    if (s < 0 || s >= TAP_SLOTS)
+        mp_raise_ValueError(MP_ERROR_TEXT("slot out of range"));
+    return bt_bar(&tap_beat[s]);
+}
+static MP_DEFINE_CONST_FUN_OBJ_1(c_bus_bar_obj, c_bus_bar);
+
 static mp_obj_t c_bus_stats(void)
 {
     mp_obj_t t[2] = {mp_obj_new_int_from_uint(tap_on),
@@ -272,6 +281,7 @@ static const mp_rom_map_elem_t c_bus_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR_tap),      MP_ROM_PTR(&c_bus_tap_obj)},
     {MP_ROM_QSTR(MP_QSTR_base),     MP_ROM_PTR(&c_bus_base_obj)},
     {MP_ROM_QSTR(MP_QSTR_beat),     MP_ROM_PTR(&c_bus_beat_obj)},
+    {MP_ROM_QSTR(MP_QSTR_bar),      MP_ROM_PTR(&c_bus_bar_obj)},
     {MP_ROM_QSTR(MP_QSTR_meter),    MP_ROM_PTR(&c_bus_meter_obj)},
     {MP_ROM_QSTR(MP_QSTR_stats),    MP_ROM_PTR(&c_bus_stats_obj)},
     {MP_ROM_QSTR(MP_QSTR_PRESET),   MP_ROM_INT(TAP_PRESET)},

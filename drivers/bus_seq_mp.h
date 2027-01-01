@@ -13,6 +13,8 @@
  *
  *   c_amy.seq_tick(bus=0)                the bus's tick count, 48 PPQ
  *   c_amy.seq_set_tick(bus, n)
+ *   c_amy.seq_move_tick(bus, by)         the count moved by so many, the
+ *                                        tick in progress left as it is
  *   c_amy.seq_tempo(bus)                 read, BPM
  *   c_amy.seq_tempo(bus, bpm)            give the bus its own tempo; bus -1
  *                                        sets the machine's, as tempo= does
@@ -57,6 +59,13 @@ static mp_obj_t c_amy_seq_set_tick(mp_obj_t bus, mp_obj_t n)
     return mp_const_none;
 }
 static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_seq_set_tick_obj, c_amy_seq_set_tick);
+
+static mp_obj_t c_amy_seq_move_tick(mp_obj_t bus, mp_obj_t by)
+{
+    seq_move_ticks(mp_obj_get_int(bus), (int32_t)mp_obj_get_int(by));
+    return mp_const_none;
+}
+static MP_DEFINE_CONST_FUN_OBJ_2(c_amy_seq_move_tick_obj, c_amy_seq_move_tick);
 
 static mp_obj_t c_amy_seq_tempo(size_t n_args, const mp_obj_t *args)
 {
@@ -107,6 +116,7 @@ static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(c_amy_seq_count_obj, 0, 1, c_amy_seq_
 #define BUS_SEQ_TABLE_ENTRIES \
     {MP_ROM_QSTR(MP_QSTR_seq_tick), MP_ROM_PTR(&c_amy_seq_tick_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_seq_set_tick), MP_ROM_PTR(&c_amy_seq_set_tick_obj)}, \
+    {MP_ROM_QSTR(MP_QSTR_seq_move_tick), MP_ROM_PTR(&c_amy_seq_move_tick_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_seq_tempo), MP_ROM_PTR(&c_amy_seq_tempo_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_seq_run), MP_ROM_PTR(&c_amy_seq_run_obj)}, \
     {MP_ROM_QSTR(MP_QSTR_seq_add), MP_ROM_PTR(&c_amy_seq_add_obj)}, \

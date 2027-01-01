@@ -7055,6 +7055,25 @@ one block later. Neither AMY nor the source app knows.
   a known tempo: the clicks found a sign error the song had hidden. The
   header builds without MicroPython given a few stub includes, and a song
   takes a second.
+- **AND ON THE BAR, AS FAR AS ANYBODY CAN TELL** (2026-12-31). The tracker
+  keeps four sums, one per beat, of onsets with the bass counting double
+  (`bt_bar()`, `Tap.bar()`, `c_amy.bar()` -> (one, confidence, sums)), and rack
+  turns the common sequencer's bar onto it ONCE per lead, when the guess
+  has been over `BAR_SURE` for two seconds. Four kicks to the bar say
+  nothing and one-and-three is two beats out as often as not, so `bar>`
+  beside the tempo turns it a beat by hand and stops the asking. NOT yet
+  tried on songs: the tempo fit was, and this wants the same. Three parts:
+  - **`Sequencer.hold()`**: while rack leads, `downbeat()` with nothing
+    playing keeps the standing anchor and does not start a bar at the
+    press. gamma9001 started alone used to move the anchor, and rack then
+    spent up to six seconds at 4% getting back on the beat.
+  - **`Sequencer.turn(ticks)` moves the COUNT, back** (`c_amy.seq_move_tick`),
+    so every running pattern turns together and nothing is rewritten.
+    Back replays a beat already played; forward would step over periodic
+    note-offs and leave notes hanging. It leaves the tick in progress
+    alone, where `seq_set_tick` restarts it.
+  - Apps keep their own `phase` from `downbeat()` at start, so moving the
+    anchor could never have turned a pattern already playing.
 - **rack holds the common sequencer on the beat all the time**: 4% fast or
   slow until they first meet, then by its smoothed error, half a percent at
   most. A tempo reaches bus_seq.c in the next block and applies from the
