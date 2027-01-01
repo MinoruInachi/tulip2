@@ -69,6 +69,7 @@ AMY_SRC := \
 	filters.c \
 	oscillators.c \
 	transfer.c \
+	sequencer.c \
 	pcm.c \
 	log2_exp2.c \
 	interp_partials.c \

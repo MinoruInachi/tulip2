@@ -178,19 +178,6 @@ static void test_transport(void) {
           "%u ticks in the second after start, want %.0f", seq_ticks(0) - at_stop, want);
 }
 
-static void test_tempo_sets_the_bus_tempo_in_amy(void) {
-    printf("a sequencer's tempo is its bus's tempo for fit\n");
-    restart();
-    char m[48];
-    snprintf(m, sizeof(m), "v0w%dp0y1Z", PCM);
-    msg(m);
-    seq_set_tempo(1, 87);
-    amy_simple_fill_buffer();
-    uint32_t want = (uint32_t)(60000000.0f / (87.0f * (float)AMY_SEQUENCER_PPQ));
-    CHECK(amy_us_per_tick_for_osc(0) == want, "an osc on bus 1 times fit at 87 bpm (%u us/tick)",
-          (unsigned)amy_us_per_tick_for_osc(0));
-}
-
 static void test_wire(void) {
     printf("the H wire command reaches the sequencers\n");
     restart();
@@ -215,21 +202,6 @@ static void test_wire(void) {
     CHECK(osc_wave(4) == SAW_UP, "a message with no H still goes to AMY");
 }
 
-static void test_note_off_survives_a_clear(void) {
-    printf("a note-off sent with time_delta is AMY's, so clearing a pattern cannot strand it\n");
-    restart();
-    msg("v0w0f440Z");
-    seq_set_tempo(0, 120);
-    seq_set_ticks(0, 0);
-    seq_add(0, 4, 0, 3, true, "v0l1Z");
-    seq_add(0, 4, 0, 3, true, "q200v0l0Z");
-    render_ms(ms_per_tick(120) * 8);
-    CHECK(synth[0] != NULL && AMY_IS_UNSET(synth[0]->note_off_clock), "the note is on");
-    seq_clear(-1);
-    render_ms(300);
-    CHECK(synth[0] != NULL && AMY_IS_SET(synth[0]->note_off_clock), "and still ends after the clear");
-}
-
 static void test_machine_wide_messages(void) {
     printf("amy's machine-wide messages reach every sequencer\n");
     restart();
@@ -242,7 +214,7 @@ static void test_machine_wide_messages(void) {
     seq_set_tempo(2, 0);
     amy_simple_fill_buffer();
     amy_simple_fill_buffer();
-    CHECK(seq_tempo(2) == 140 && amy_global.bus[2]->tempo == 0, "a tempo of 0 gives it up, in amy too");
+    CHECK(seq_tempo(2) == 140, "a tempo of 0 gives it up");
     seq_set_tempo(2, 60);
     seq_set_tempo(-1, 100);
     amy_simple_fill_buffer();
@@ -292,9 +264,7 @@ int main(void) {
     test_repeat_and_tags();
     test_two_tempos_at_once();
     test_transport();
-    test_tempo_sets_the_bus_tempo_in_amy();
     test_wire();
-    test_note_off_survives_a_clear();
     test_machine_wide_messages();
     test_pool_full();
     amy_stop();

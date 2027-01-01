@@ -1252,6 +1252,51 @@ _fast_message = getattr(c_amy, "message", None)
 _py_message = _wire.message
 
 
+def _fit_sequencer(kw):
+    """The number of the sequencer this message's sound plays on: the one
+    its ticks= names, else its synth's Group's, else the common one (0)."""
+    t = kw.get("ticks")
+    if isinstance(t, str):
+        t = t.split(",")
+    if isinstance(t, list) and len(t) > 3:
+        try:
+            return int(t[3])
+        except ValueError:
+            return 0
+    n = kw.get("synth")
+    if n is not None:
+        for a in _owned:
+            if a.live and a.kind in ("synth", "adopted", "oscs") and a.number == n:
+                g = _groups.get(a.tag)
+                return g.sequencer.number if g is not None else 0
+    return 0
+
+
+def _fit_on_its_sequencer(kw):
+    """fit= is a number of ticks, and amy times a tick at the machine's
+    tempo: it has no other. For a sound on a sequencer running at a tempo
+    of its own that is the wrong length, so the ticks are turned into
+    fit_ms here, at that sequencer's tempo, which amy plays without asking
+    what a tick is.
+
+    Every fit= carries a fit_ms: 0 where the ticks are right as they are,
+    since amy goes on using a fit_ms it was given until it is given up.
+
+    WORKED OUT WHEN THE MESSAGE IS BUILT. A sequencer whose tempo changes
+    afterwards does not move a fit already sent, or a note already
+    playing; send fit= again. On the machine's tempo amy follows both."""
+    f = kw["fit"]
+    ms = 0
+    seq_tempo = getattr(c_amy, "seq_tempo", None)
+    if f is not None and f > 0 and seq_tempo is not None:
+        n = _fit_sequencer(kw)
+        if n:
+            bpm = seq_tempo(n)
+            if bpm > 0 and bpm != seq_tempo(0):
+                ms = f * 60000.0 / (bpm * 48)
+    kw["fit_ms"] = ms
+
+
 def _message(**kw):
     """Build one wire message, in C where that is exact.
 
@@ -1265,6 +1310,8 @@ def _message(**kw):
     for k in kw:
         if isinstance(kw[k], tuple):
             kw[k] = list(kw[k])
+    if "fit" in kw and "fit_ms" not in kw:
+        _fit_on_its_sequencer(kw)
     if _fast_message is not None:
         m = _fast_message(**kw)
         if m is not None:

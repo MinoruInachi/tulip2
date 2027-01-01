@@ -40,7 +40,7 @@ bool seq_init(int n_buses, int max_events);
 void seq_deinit(void);
 
 /* AMY hooks: put these in amy_config_t before amy_start(). */
-void seq_block_start(void);                           /* amy_external_block_start_hook */
+void seq_block_start(uint64_t sample_time);           /* amy_external_block_start_hook */
 bool seq_message_hook(char *message, bool from_sysex); /* amy_external_message_hook */
 uint16_t seq_wire_command_hook(char *arg);            /* amy_external_wire_command_hook */
 void seq_reset_hook(uint32_t flags);                  /* amy_external_reset_hook */

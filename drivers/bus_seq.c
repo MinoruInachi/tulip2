@@ -222,8 +222,6 @@ void seq_set_tempo(int bus, float bpm) {
         LOCK();
         seqs[bus].own_tempo = false;
         UNLOCK();
-        snprintf(m, sizeof(m), "y%dj0Z", bus);
-        amy_add_message(m);
         return;
     }
     if (bus < 0) {
@@ -245,9 +243,8 @@ void seq_set_tempo(int bus, float bpm) {
      * takes over from the next one, so the phase does not jump. */
     seqs[bus].samples_per_tick_q16 = samples_per_tick_q16(bpm);
     UNLOCK();
-    /* The bus's fit players follow this sequencer. */
-    snprintf(m, sizeof(m), "y%dj%.4fZ", bus, (double)bpm);
-    amy_add_message(m);
+    /* Nothing goes to amy: its tempo is the machine's only, so a fit player
+     * on this bus is timed against the machine's tempo, not this one. */
 }
 
 float seq_tempo(int bus) { return valid(bus) ? seqs[bus].bpm : 0; }
@@ -338,9 +335,9 @@ static void tick(int bus) {
     if (due != due_stack) free(due);
 }
 
-void seq_block_start(void) {
+void seq_block_start(uint64_t sample_time) {
     if (seqs == NULL) return;
-    uint64_t now = now_q16();
+    uint64_t now = sample_time << 16;
     /* AMY's clock went back: RESET_TIMEBASE. That restarts the bar for
      * everyone, so every count goes to zero with it. */
     bool rebased = now < last_now_q16;

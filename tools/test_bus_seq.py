@@ -122,6 +122,20 @@ i = game.Synth(polyphony=1, patch=0)
 song.set(0, tick=0, period=192, synth=i.number, note=40, vel=0.01)
 beat.set(0, tick=0, period=192, synth=i.number, note=40, vel=0.01)
 check("each plays on its own", c_amy.seq_count(own.number) == 1 and c_amy.seq_count(0) == 1)
+# fit= is in ticks; amy only knows the machine's tempo, so on a sequencer
+# with its own the ticks go to amy as fit_ms at that sequencer's tempo.
+j = band.Synth(polyphony=1, patch=0)
+m = amy.message(synth=i.number, fit=48)
+check("fit= on a sequencer of its own goes as ms at its tempo",
+      "pF48" in m and "pM454.5" in m, m)      # 48 ticks at 132 bpm
+m = amy.message(synth=j.number, fit=48)
+check("...and on the common one stays in ticks", "pF48" in m and "pM0" in m, m)
+m = amy.message(synth=j.number, fit=96, ticks=song._at(0, 192, song.slot(1)))
+check("...a ticks= that names a sequencer decides it", "pM909.09" in m, m)
+m = amy.message(synth=i.number, fit=0)
+check("...fit=0 gives the ms up", "pF0" in m and "pM0" in m, m)
+m = amy.message(synth=i.number, fit=48, fit_ms=250)
+check("...and a fit_ms of the caller's own is left alone", "pM250" in m, m)
 song.set(0, tick=48, period=192, synth=i.number, note=40, vel=0.01)
 check("...is rewritten there", c_amy.seq_count(own.number) == 1)
 game.mute()
