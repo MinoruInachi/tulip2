@@ -1510,14 +1510,15 @@ class Settings(ui.App):
             # the camera, if an app has one up, survives the switch: its
             # window is what the host was told, and start() keeps it
             cfg = c_usb.config()
-            c_usb.start(cdc=bool(prefs.get("usb_cdc")),
-                        midi=bool(prefs.get("usb_midi")),
-                        audio_out=bool(prefs.get("usb_audio_out")),
-                        audio_in=bool(prefs.get("usb_audio_in")),
-                        msc=bool(prefs.get("usb_msc")),
-                        video=bool(cfg.get("video")), quality=cfg.get("quality") or 75,
+            # the host's answer, not the prefs': in usb_display's HDMI mode
+            # the saved set waits until the window goes
+            t = sys.modules.get("tulip")
+            if t is None:
+                return
+            c_usb.start(video=bool(cfg.get("video")), quality=cfg.get("quality") or 75,
                         fps=cfg.get("fps") or 30, x=cfg.get("x") or 0, y=cfg.get("y") or 0,
-                        w=cfg.get("w") or 320, h=cfg.get("h") or 240)
+                        w=cfg.get("w") or 320, h=cfg.get("h") or 240,
+                        **t._usb_classes())
         self.usb_apply = usb_apply
 
         # ---- the HOST port: read only

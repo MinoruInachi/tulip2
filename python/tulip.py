@@ -1346,13 +1346,20 @@ def cv_at(when_ms, volts, channel=0):
     return fn(channel, when_ms & 0xFFFFFFFF, volts)
 
 
+_usb_hdmi = False            # usb_display(hdmi=True) is up
+
+
 def _usb_classes():
-    """the gadget's switches, as prefs say -- what start() is handed"""
+    """the gadget's switches, as prefs say -- what start() is handed.
+    Settings' save asks here too, so it cannot undo HDMI mode."""
     import prefs
-    return dict(cdc=bool(prefs.get("usb_cdc")), midi=bool(prefs.get("usb_midi")),
-                audio_out=bool(prefs.get("usb_audio_out")),
-                audio_in=bool(prefs.get("usb_audio_in")),
-                msc=bool(prefs.get("usb_msc")))
+    out = dict(cdc=bool(prefs.get("usb_cdc")), midi=bool(prefs.get("usb_midi")),
+               audio_out=bool(prefs.get("usb_audio_out")),
+               audio_in=bool(prefs.get("usb_audio_in")),
+               msc=bool(prefs.get("usb_msc")))
+    if _usb_hdmi:
+        out.update(midi=False, audio_out=True, audio_in=False)
+    return out
 
 
 # A MOUSE POINTER, drawn here and nowhere else. The driver keeps the
@@ -1417,12 +1424,13 @@ def _mouse_tick():
 _usb_display = None          # (screen, x, y, w, h) while a window is broadcast
 
 
-def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60):
+def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60, hdmi=False):
     """Broadcast a WINDOW of this screen as a USB camera. Returns the
     (x, y, w, h) actually used, or None on a build with no gadget.
 
         tulip.usb_display(40, 60)                  # a 320x240 window at 40,60
         tulip.usb_display(40, 60, 640, 480, quality=60, fps=30)
+        tulip.usb_display(0, 0, 1024, 600, quality=40, hdmi=True)   # to a TV
         tulip.usb_display()                        # ...off again
 
     Draw into that rectangle with the ordinary surfer calls and it goes
@@ -1440,8 +1448,14 @@ def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60):
     belongs to the app on screen when it asked: it goes when that app
     quits, so nothing has to remember to turn it off, and `closing` may
     call `usb_display()` to be explicit. The size rounds DOWN to the
-    JPEG engine's 16x8 blocks."""
-    global _usb_display
+    JPEG engine's 16x8 blocks.
+
+    `hdmi=True` is for a USB-camera-to-HDMI converter: sound goes out
+    with the picture, and USB MIDI is off the port while the window is
+    up, back when it goes. The converter measured (2027-01-01) ignores
+    the Tulip's sound whenever MIDI is there; serial and the disk do not
+    bother it."""
+    global _usb_display, _usb_hdmi
     try:
         import c_usb
     except ImportError:
@@ -1449,8 +1463,10 @@ def usb_display(x=None, y=0, w=320, h=240, quality=75, fps=60):
     if x is None or x is False:
         if _usb_display is not None:
             _usb_display = None
+            _usb_hdmi = False
             c_usb.start(**_usb_classes())
         return None
+    _usb_hdmi = bool(hdmi)
     c_usb.start(video=True, quality=int(quality), fps=int(fps),
                 x=int(x), y=int(y), w=int(w), h=int(h), **_usb_classes())
     cfg = c_usb.config()

@@ -2554,6 +2554,19 @@ screen is not. The size rounds down to 16x8 blocks, and it returns the
 `(x, y, w, h)` used (None where there is no gadget). The window goes
 away when your app quits. `apps/lifetv.py` is the worked example.
 
+**On a TV.** A USB-camera-to-HDMI converter on the same port shows the
+window on any HDMI screen, with the Tulip's sound:
+
+```python
+tulip.usb_display(0, 0, 1024, 600, quality=40, hdmi=True)
+```
+
+`hdmi=True` turns the sound on and USB MIDI off while the window is up,
+because a converter may ignore the sound when MIDI is there; your
+settings come back when it goes. It takes about ten seconds to appear.
+The picture is stretched to fill the screen, so 640x360 keeps its shape
+and 320x240 does not. A lower quality sends a busy screen faster.
+
 ### Control voltage
 
 With the AMYboard shell attached, the Tulip has two CV outputs and two

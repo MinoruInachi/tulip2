@@ -10558,8 +10558,30 @@ JPEG engine's 16x8 blocks and `config()` says what was used. The window
 belongs to the app on screen when it asked and goes when that app
 quits (`_usb_display_poll` in the host tick), so nothing has to
 remember to turn it off. `apps/lifetv.py` is the demo: Life in colour
-in a 320x240 box, the controls beside it never on camera. What the
-encoder and the wire are, and why each part is the way it is:
+in a 320x240 box, the controls beside it never on camera.
+
+**`hdmi=True` IS FOR A UVC-TO-HDMI CONVERTER, AND IT TURNS MIDI OFF.**
+Measured 2027-01-01 on the Elecrow with one converter, a 1 kHz tone
+recorded off an HDMI capture dongle, every set started three times:
+audio and the camera with any mix of serial and disk play at exactly the
+Tulip's level (12 of 12), and any set with MIDI never has its audio
+stream opened (6 of 6 silent). Why is unknown; MIDI carries an
+AudioControl interface of its own, AHEAD of the sound card's, which is
+the first thing to try moving. `_usb_classes()` applies the mode, and
+settings' save asks it rather than the prefs. Full screen of text is 15
+fps at quality 75 and 27 at 40; `screenshare` has the mode as a toggle.
+
+**AND THE CAPTURE STREAM USED TO BE SILENT ABOUT HALF THE TIME BEHIND
+IT, WHICH WAS OURS.** One start each had "shown" that serial and the
+disk broke it too. The DWC2 sends an isochronous packet only in a
+microframe of the parity its endpoint is set to, tinyusb sets that only
+for bInterval 1, and ours is 4: a host polling in the odd ones got
+nothing, for the whole stream, with `cap_over` climbing at the rate of
+`cap_blocks`. `cap_watch()` in usb_gadget.c moves a packet stuck for
+4 ms to the other parity (`cap_reframed` counts). The playback and
+feedback endpoints have the same interval and no such net.
+
+What the encoder and the wire are, and why each part is the way it is:
 
 - **MJPEG, because the P4 has a hardware JPEG encoder and the wire
   has not got room for raw.** 1024x600 at 16 bpp is 1.2 MB a frame;

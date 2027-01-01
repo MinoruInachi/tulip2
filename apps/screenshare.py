@@ -19,6 +19,11 @@ the sharing carries on. Come back here to stop it, or quit the app.
   screen at 60 slows the app you are showing; 15 is a good default, and
   a small crop is nearly free.
 
+- **HDMI adapter** is for a USB-camera-to-HDMI converter on the port in
+  place of a computer. Those can ignore the sound when USB MIDI is there
+  too, so with this on, MIDI is off the port while you share. It is
+  remembered.
+
 A new size or rate means the computer has to see a new camera, so the USB
 port drops off for a second and the video app may want the camera picked
 again. Moving a crop without resizing it does not.
@@ -78,6 +83,7 @@ class Screenshare(ui.App):
         self.fps = saved.get("fps", 15)
         if self.fps not in RATES:
             self.fps = 15
+        self.hdmi = bool(saved.get("hdmi", False))
         self.crop = snap(0, 0, SW, SH)
         try:
             x, y, w, h = saved["crop"]
@@ -140,6 +146,16 @@ class Screenshare(ui.App):
         add(self.note)
         add(self.note2)
 
+        # the HDMI switch
+        g, self.hdmi_box = self._button(COL_X, y + 168, COL_W, 52, "",
+                                        lambda: self.ask("hdmi"))
+        self.hdmi_txt = []
+        for text in ("HDMI adapter: off", "HDMI adapter: on"):
+            n = surfer.label(text, 0, 0, C_INK, ui.FONT_MID)
+            n.x_pos, n.y_pos = (COL_W - n.w) // 2, (52 - n.h) // 2
+            g.add(n)
+            self.hdmi_txt.append(n)
+
         self.look()
         self.paint()
         self.show()
@@ -189,7 +205,8 @@ class Screenshare(ui.App):
     def start(self):
         t = _tulip()
         x, y, w, h = self.crop
-        got = t.usb_display(x, y, w, h, quality=75, fps=self.fps) if t else None
+        got = t.usb_display(x, y, w, h, quality=75, fps=self.fps,
+                            hdmi=self.hdmi) if t else None
         self.on = bool(got)
         self.sent = self._frames()
         if not got:
@@ -253,6 +270,9 @@ class Screenshare(ui.App):
             n.hidden = bool(i % 2) != self.on
         for r, b in zip(RATES, self.rates):
             b.set_color(C_PICK if r == self.fps else C_BTN)
+        self.hdmi_box.set_color(C_PICK if self.hdmi else C_BTN)
+        for i, n in enumerate(self.hdmi_txt):
+            n.hidden = bool(i) != self.hdmi
 
     def say(self, a, b=""):
         if (a, b) != self.said:
@@ -277,6 +297,8 @@ class Screenshare(ui.App):
         elif c_usb.status().get("video"):
             self.say("the computer is watching, but nothing is going out",
                      "encoder error %d" % c_usb.stats().get("uvc_err", 0))
+        elif self.hdmi:
+            self.say("ready", "the HDMI adapter takes about ten seconds")
         else:
             self.say("ready", "open 'Tulip 2 Screen' in a video app on the computer")
 
@@ -300,20 +322,22 @@ class Screenshare(ui.App):
             self.paint()
             self.crop = keep
             return True
-        was, rate = self.crop, self.fps
+        was, rate, hdmi = self.crop, self.fps, self.hdmi
         if what == "crop":
             self.crop = self.pending
         elif what == "whole":
             self.crop = snap(0, 0, SW, SH)
         elif what == "nobar":
             self.crop = snap(0, 0, SW, H)
+        elif what == "hdmi":
+            self.hdmi = not self.hdmi
         elif what[0] == "fps":
             self.fps = what[1]
-        self.ui.save_data({"fps": self.fps, "crop": list(self.crop)})
+        self.ui.save_data({"fps": self.fps, "crop": list(self.crop), "hdmi": self.hdmi})
         self.paint()
         self.show()
-        if self.on and (self.crop != was or self.fps != rate):
-            if self.crop[2:] == was[2:] and self.fps == rate:
+        if self.on and (self.crop != was or self.fps != rate or self.hdmi != hdmi):
+            if self.crop[2:] == was[2:] and self.fps == rate and self.hdmi == hdmi:
                 c_usb.video_window(self.crop[0], self.crop[1])    # just moved
             else:
                 self.start()            # a new camera, as far as the host knows
