@@ -227,9 +227,9 @@ static inline float bt_bin(const bt_t *b, int i)
 {
     const float *h = b->m->hist;
     float a = 6.2831853f * (float)i / BT_BINS;
-    float near = 0.5f + 0.5f * (cosf(a) * b->mid_c + sinf(a) * b->mid_s);
+    float nearness = 0.5f + 0.5f * (cosf(a) * b->mid_c + sinf(a) * b->mid_s);
     return (h[(i + BT_BINS - 1) % BT_BINS] + 2.0f * h[i % BT_BINS]
-            + h[(i + 1) % BT_BINS]) * (0.25f + 0.75f * near);
+            + h[(i + 1) % BT_BINS]) * (0.25f + 0.75f * nearness);
 }
 
 /* The middle of everything in the beat. A peak near it counts for more: the
