@@ -7057,7 +7057,7 @@ one block later. Neither AMY nor the source app knows.
   takes a second.
 - **AND ON THE BAR, AS FAR AS ANYBODY CAN TELL** (2026-12-31). The tracker
   keeps four sums, one per beat, of onsets with the bass counting double
-  (`bt_bar()`, `Tap.bar()`, `c_amy.bar()` -> (one, confidence)), and rack
+  (`bt_bar()`, `Tap.bar()`, `c_amy.bar()` -> (one, confidence, sums)), and rack
   turns the common sequencer's bar onto it ONCE per lead, when the guess
   has been over `BAR_SURE` for two seconds. Four kicks to the bar say
   nothing and one-and-three is two beats out as often as not, so `bar>`

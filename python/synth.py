@@ -721,8 +721,10 @@ class Tap:
 
     def bar(self):
         """Which beat is a bar's first, as far as it can tell: (one,
-        confidence). beat()'s next_ms is beat number `beats`, the first of
-        a bar when (beats - one) % 4 == 0. A guess: see beat_track.h."""
+        confidence, sums). beat()'s next_ms is beat number `beats`, the
+        first of a bar when (beats - one) % 4 == 0. sums is what it goes by,
+        how hard each beat of four has been hit: beat n's is sums[n % 4].
+        A guess: see beat_track.h."""
         return c_bus.bar(self.slot)
 
     def release(self):

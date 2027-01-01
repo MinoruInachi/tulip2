@@ -35,6 +35,8 @@ sequencer's bar is turned to it once, when the guess is first worth having,
 and a pattern started after that comes in on the song's bar wherever it is
 (Sequencer.hold). The guess is wrong often enough, by two beats mostly, that
 `bar>` is beside the tempo: each press puts the sequencer's one a beat later.
+What the tracker makes of the bus on screen is drawn along the bottom: see
+BeatView.
 An
 app that plays from the sequencer has the sequencer's tempo and needs no
 listening to; - and + change it. One with a sequencer of its own, parallax
@@ -101,6 +103,7 @@ C_DIM = surfer.rgb(150, 146, 160)
 C_HEAD = surfer.rgb(255, 196, 96)
 C_WARN = surfer.rgb(255, 140, 80)
 C_ON = surfer.rgb(70, 150, 120)
+C_WARN_DIM = surfer.rgb(150, 96, 50)
 C_OFF = surfer.rgb(58, 56, 70)
 COLOURS = (surfer.rgb(96, 160, 255), surfer.rgb(120, 200, 120),
                  surfer.rgb(210, 120, 255), surfer.rgb(255, 150, 90),
@@ -229,8 +232,9 @@ class Board:
         return c_amy.beat() if self.name is None else self.tap.beat()
 
     def bar(self):
-        """(one, confidence): beat number n is a bar's first when
-        (n - one) % 4 == 0. Only while listen()ing."""
+        """(one, confidence, sums): beat number n is a bar's first when
+        (n - one) % 4 == 0, and has had sums[n % 4]. Only while
+        listen()ing."""
         return c_amy.bar() if self.name is None else self.tap.bar()
 
     def bpm(self):
@@ -391,6 +395,154 @@ class Board:
             fx(eq=[v("eq_lo"), v("eq_mid"), v("eq_hi")] if on else [0, 0, 0])
 
 
+class BeatView:
+    """What the beat tracker hears, and where it puts the beat and the bar.
+
+    On the left the four beats of a bar, the one first. The one sounding is
+    lit, and the height is how hard that beat has been hit lately, which is
+    all the tracker has to go on: a second one as tall as the first is a
+    guess that could go the other way. How far ahead the one is, is beside.
+
+    On the right the last four bars of sound, swept over from the left like
+    a heart monitor, as loud as it was. A line is a beat where the tracker
+    had it, and a tall bright one the first of a bar: orange where it was
+    sure enough for the sequencer to be put there, dull where it was not.
+    Loud hits should be on lines. The marks along the foot are the
+    sequencer's own beats and bars, for a bus that plays from one or leads
+    it, so the two can be told apart."""
+
+    BOX = 30
+    BEATS = 16
+    TALL = 46           # the sound; the sequencer's marks are under it
+    H = 58
+
+    def __init__(self, scr, x, y, w):
+        self.boxes = []
+        for i in range(4):
+            bx = x + i * (self.BOX + 4)
+            img = surfer.image_new(self.BOX, self.TALL, 0)
+            scr.own(img)
+            s = surfer.sprite(img, bx, y)
+            scr.add(s)
+            lab = surfer.label("%d" % (i + 1), 0, y + self.TALL - 1, C_DIM, ui.FONT_SMALL)
+            lab.x_pos = bx + (self.BOX - lab.w) // 2
+            scr.add(lab)
+            self.boxes.append([img, s, None])
+        x0 = x
+        x += 4 * (self.BOX + 4) + 6
+        scr.add(surfer.label("ahead by", x, y, C_DIM, ui.FONT_SMALL))
+        self.ahead = surfer.label("100%", x, y + 17, C_INK, ui.FONT_MID)
+        scr.add(self.ahead)
+        x += 62
+        self.beat_w = (w - (x - x0)) // self.BEATS
+        self.w = self.beat_w * self.BEATS
+        self.img = surfer.image_new(self.w, self.H, 0)
+        scr.own(self.img)
+        self.spr = surfer.sprite(self.img, x, y)
+        scr.add(self.spr)
+        self.clear()
+
+    def clear(self):
+        """Another bus, or nothing known any more."""
+        self.img.fill(C_PLATE)
+        self._publish()
+        self.at = None                  # the last column drawn
+        self.top = 0.05                 # the loudest lately: the full height
+        self.seq = None
+        self.said = None
+        self.ahead.set_text("")
+        self._boxes(None, 0, False)
+
+    def _publish(self):
+        self.img.flush()
+        self.spr.damage()
+
+    def _boxes(self, sums, lit, sure):
+        """sums with the one first. Drawn only where one has changed."""
+        most = max(sums) if sums else 0
+        for i, box in enumerate(self.boxes):
+            tall = int(sums[i] / most * self.TALL) if most > 0 else 0
+            now = (tall, sums is not None and i == lit, sure)
+            if now == box[2]:
+                continue
+            box[2] = now
+            img = box[0]
+            img.fill(C_PLATE)
+            c = C_OFF
+            if now[1]:
+                c = C_HEAD if i == 0 else C_ON
+            img.fill(c, 0, self.TALL - max(tall, 2), self.BOX, max(tall, 2))
+            img.flush()
+            box[1].damage()
+
+    def show(self, level, beat, bar, seq):
+        """Every frame: how loud it is, beat()'s and bar()'s answers, and
+        the sequencer to compare with or None."""
+        n, bpm, _c, _last, nxt, _o, _l, now = beat
+        one, conf, sums = bar
+        if not bpm:
+            if self.at is not None:
+                self.clear()
+            return
+        sure = conf >= BAR_SURE
+        # beat number n is at nxt, so this is the time in beats
+        t = n - (nxt - now) * bpm / 60000.0
+        m = math.floor(t)
+        self._boxes([sums[(one + i) % 4] for i in range(4)], (m - one) % 4, sure)
+        say = "%d%%" % int(conf * 100 + 0.5)
+        if say != self.said:
+            self.said = say
+            self.ahead.set_text(say)
+
+        self.top = max(level, self.top * 0.9985, 0.01)
+        bw, w = self.beat_w, self.w
+        to = int(t * bw)
+        if self.at is None or not 0 <= to - self.at < 2 * bw:
+            # just starting, or the grid has been moved. It creeps back a
+            # column now and then, which is waited out.
+            if self.at is not None and 0 < self.at - to < bw:
+                return
+            self.at = to - 1
+        if to == self.at:
+            return
+        img = self.img
+        tall = int(level / self.top * self.TALL)
+        for c in range(self.at + 1, to + 1):
+            x = c % w
+            img.fill(C_PLATE, x, 0, 1, self.H)
+            if tall:
+                img.fill(COLOURS[0], x, self.TALL - tall, 1, tall)
+            if c % bw < 2:
+                first = (c // bw - one) % 4 == 0
+                if first:
+                    img.fill(C_HEAD if sure else C_WARN_DIM, x, 0, 1, self.TALL)
+                else:
+                    img.fill(C_DIM, x, self.TALL // 2, 1, self.TALL // 2)
+        self.at = to
+        # the gap the sweep runs in
+        for i in range(1, 9):
+            img.fill(C_BG, (to + i) % w, 0, 1, self.H)
+        self._sequencer(seq, to, bpm)
+        self._publish()
+
+    def _sequencer(self, seq, to, bpm):
+        if seq is None:
+            self.seq = None
+            return
+        ticks = seq.tick() - seq.downbeat_tick()
+        k = ticks // 48
+        if self.seq is not None and k != self.seq:
+            # back to where in the frame it was
+            back = (ticks % 48) / 48.0 * bpm / seq.tempo() * self.beat_w
+            first = k % 4 == 0
+            x = int(to - min(back, self.beat_w)) % self.w
+            tall = self.H - self.TALL - 2 if first else 4
+            img = self.img
+            for i in (0, 1, 2) if first else (0, 1):
+                img.fill(C_INK if first else C_DIM, (x - i) % self.w, self.H - tall, 1, tall)
+        self.seq = k
+
+
 class Rack(ui.App):
     def build(self):
         self.ui.add(surfer.rect(0, 0, W, H, C_BG))
@@ -458,6 +610,9 @@ class Rack(ui.App):
         note_y = top + plate_h + PAD
         self.sum = surfer.label("", PAD, note_y + 4, C_DIM, ui.FONT_MID)
         self.ui.add(self.sum)
+        by = note_y + 32
+        self.beats = (BeatView(self.ui, PAD, by, W - 2 * PAD)
+                      if by + BeatView.H + 2 <= H and W >= 800 else None)
         self.note = surfer.label("", PAD + 12 + MENU_W + 20, PAD + 60, C_WARN, ui.FONT_SMALL)
         self.ui.add(self.note)
         # Where the host has a microphone, turning it on is the host's: the
@@ -585,6 +740,8 @@ class Rack(ui.App):
         """Whose rack are on the glass: an app's by its name,
         synth.REPL, or None for the audio input."""
         self.source = name
+        if self.beats is not None:
+            self.beats.clear()
         if name not in self.boards:
             self.boards[name] = Board(name)
         self._hear()
@@ -693,7 +850,7 @@ class Rack(ui.App):
         of it for two seconds. The beat coming, number n, is beat
         (n - one) % 4 of the song's bar; where the sequencer will be in its
         own bar then is turned to match, by whole beats."""
-        one, conf = b.bar()
+        one, conf, _sums = b.bar()
         self.seq_sure = self.seq_sure + 1 if conf >= BAR_SURE else 0
         if self.seq_sure < 10:
             return
@@ -948,7 +1105,13 @@ class Rack(ui.App):
 
     def frame(self):
         b = self.board
-        self.vu.show(*synth.meter(self.source, b.wet, b.dry))
+        left, right = synth.meter(self.source, b.wet, b.dry)
+        self.vu.show(left, right)
+        if self.beats is not None and b.heard:
+            q = b.sequencer()
+            if q is None and self.lead == [self.source]:
+                q = synth.common
+            self.beats.show(max(left, right), b.beat(), b.bar(), q)
         return True
 
     def activate(self):

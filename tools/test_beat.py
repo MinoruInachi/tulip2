@@ -162,7 +162,7 @@ for _ in range(20):                     # it has to be sure, and for a while
         break
     drive(1)
 nb, _b, _c, _l, nxt, _o, _v, now = app.board.beat()
-one, conf = app.board.bar()
+one, conf, _sums = app.board.bar()
 song = int((t.position * 1000 + (nxt - now)) / BEAT + 0.5) % 4
 check("the tracker is sure which beat is the one", conf >= 0.12, conf)
 check("...and it is the loud one", (nb - one) % 4 == song, (nb, one, song))

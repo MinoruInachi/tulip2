@@ -678,18 +678,23 @@ static inline mp_obj_t bt_ask(bt_t *b)
     return mp_obj_new_tuple(8, t);
 }
 
-/* -> (one, confidence). The beat bt_ask() gives next_ms for is number
+/* -> (one, confidence, sums). The beat bt_ask() gives next_ms for is number
  * `beats`, and it is the first of a bar when (beats - one) % 4 is 0.
  * Confidence is how far ahead of the next best that beat is, 0..1: under a
- * tenth or so it is no better than a guess. Does not keep the tracker going;
- * bt_ask() does. */
+ * tenth or so it is no better than a guess. Sums is what it goes by: what
+ * each beat of four has had lately, beat number n's being sums[n % 4]. Does
+ * not keep the tracker going; bt_ask() does. */
 static inline mp_obj_t bt_bar(const bt_t *b)
 {
-    mp_obj_t t[2] = {
+    mp_obj_t s[4];
+    for (int i = 0; i < 4; i++)
+        s[i] = mp_obj_new_float((mp_float_t)b->bar[i]);
+    mp_obj_t t[3] = {
         mp_obj_new_int(b->one),
         mp_obj_new_float((mp_float_t)(b->period_ms > 0 ? b->bar_conf : 0.0f)),
+        mp_obj_new_tuple(4, s),
     };
-    return mp_obj_new_tuple(2, t);
+    return mp_obj_new_tuple(3, t);
 }
 
 #endif /* TULIP_BEAT_TRACK_H */

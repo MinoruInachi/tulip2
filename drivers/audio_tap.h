@@ -466,7 +466,7 @@ static mp_obj_t c_amy_beat(void)
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(c_amy_beat_obj, c_amy_beat);
 
-/* c_amy.bar() -> bt_bar()'s two: which beat is a bar's first. */
+/* c_amy.bar() -> bt_bar()'s three: which beat is a bar's first. */
 static mp_obj_t c_amy_bar(void)
 {
     return bt_bar(&bt_in);
