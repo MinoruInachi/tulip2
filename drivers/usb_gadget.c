@@ -549,6 +549,8 @@ static struct {
     uint32_t cap_gap_max_us;    /* longest gap between packet loads, since last stats() */
     uint32_t cap_gaps_2ms;      /* loads more than 2 ms after the previous one:
                                    the token has passed, a packet was lost */
+    uint32_t cap_reframed;      /* times cap_watch() moved a stuck packet to the
+                                   other microframe parity */
     uint32_t play_blocks, play_underruns;
     uint32_t play_peak;         /* loudest |int16| the host sent, since last stats() */
     uint32_t play_over;         /* reads that found the OUT FIFO within a packet of
@@ -561,6 +563,17 @@ static struct {
 static volatile bool amy_up;                 /* usb_gadget_amy_up() ran */
 static volatile bool cdc_dtr;                /* a terminal has the port open */
 static usb_phy_handle_t phy_hdl;
+
+/* The HS core's own registers, for the two watchdogs (cdc_tx_watch,
+ * cap_watch): the
+ * device-mode IN-endpoint block at +0x900, 0x20 a slot, and the
+ * TX-FIFO-empty mask at +0x834. 0x50000000 is USB_DWC_HS in the P4's
+ * peripheral map (esp32p4.peripherals.ld); the FS core at 0x50040000 is
+ * the keyboard's host port and not this one. */
+#define DWC2_HS_REG(off)   (*(volatile uint32_t *)(0x50000000UL + (off)))
+#define DWC2_DIEPEMPMSK    DWC2_HS_REG(0x834)
+#define DWC2_DIEPCTL(n)    DWC2_HS_REG(0x900 + 0x20 * (n))
+#define DWC2_DIEPTSIZ(n)   DWC2_HS_REG(0x910 + 0x20 * (n))
 
 /* ------------------------------------------------------------------ */
 /* CDC: the serial terminal                                           */
@@ -607,15 +620,6 @@ static usb_phy_handle_t phy_hdl;
  * progress for a second, which also fired nine times in six minutes
  * on a HOST that had simply stopped reading -- a torture script
  * asleep -- and threw away a packet each time. The signature cannot.) */
-/* The HS core's own registers, for the signature check below: the
- * device-mode IN-endpoint block at +0x900, 0x20 a slot, and the
- * TX-FIFO-empty mask at +0x834. 0x50000000 is USB_DWC_HS in the P4's
- * peripheral map (esp32p4.peripherals.ld); the FS core at 0x50040000 is
- * the keyboard's host port and not this one. */
-#define DWC2_HS_REG(off)   (*(volatile uint32_t *)(0x50000000UL + (off)))
-#define DWC2_DIEPEMPMSK    DWC2_HS_REG(0x834)
-#define DWC2_DIEPCTL(n)    DWC2_HS_REG(0x900 + 0x20 * (n))
-#define DWC2_DIEPTSIZ(n)   DWC2_HS_REG(0x910 + 0x20 * (n))
 static uint32_t cdc_tx_stuck;        /* pumps in a row: data, no flush, idle endpoint */
 static uint32_t cdc_tx_busy_for;     /* pumps in a row the wedge signature has held */
 
@@ -990,6 +994,37 @@ bool tud_audio_set_req_entity_cb(uint8_t rhport, tusb_control_request_t const *r
     return false;
 }
 
+/* THE CAPTURE PACKET CAN BE ARMED FOR MICROFRAMES THE HOST NEVER ASKS
+ * IN. The DWC2 core sends an isochronous packet only in a microframe of
+ * the parity (even or odd) its endpoint is set to, and tinyusb sets that
+ * only for a bInterval of 1. Ours is one packet every EIGHT microframes,
+ * so a host polls in one parity for the life of the stream, and a host
+ * that picked odd got nothing at all: the first packet never left, so
+ * the next was never loaded. Found 2027-01-01 behind a UVC-to-HDMI
+ * converter that was silent about half the time. Which parity a host
+ * picks is not ours to know, so a stream with no packet gone for 4 ms is
+ * moved to the other one, and the setting then sticks. Gadget task. */
+static volatile int64_t cap_last_us;    /* the last packet load, or the opening */
+
+static void cap_watch(void)
+{
+    if (!cap_on)
+        return;
+    int64_t now = esp_timer_get_time();
+    if (now - cap_last_us < 4000)
+        return;
+    cap_last_us = now;
+    const uint8_t ep = EP_AUDIO_IN & 0x0F;
+    uint32_t ctl = DWC2_DIEPCTL(ep);
+    if (!(ctl & (1u << 31)))            /* nothing armed: not this fault */
+        return;
+    /* bits 26..31 are commands, and writing 0 to one does nothing; bit
+     * 16 reads the parity back, 28 sets even and 29 odd */
+    DWC2_DIEPCTL(ep) = (ctl & 0x03FFFFFFu)
+                     | ((ctl & (1u << 16)) ? (1u << 28) : (1u << 29));
+    S.cap_reframed++;
+}
+
 /* A stream opening (alt 1) or closing (alt 0). THE FIFO IS CLEARED
  * BEFORE THE FLAG GOES UP: the audio thread only touches a FIFO while
  * its flag is set, so ordering the clear first is what keeps the two
@@ -1004,6 +1039,7 @@ bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *req)
         cap_on = false;
         if (alt) {
             tud_audio_clear_ep_in_ff();
+            cap_last_us = esp_timer_get_time();
             cap_on = true;
         }
     } else if (itf == itf_audio_out) {
@@ -1113,6 +1149,7 @@ bool tud_audio_tx_done_pre_load_cb(uint8_t rhport, uint8_t func_id,
             S.cap_empty++;
     }
     last = now;
+    cap_last_us = now;
     return true;
 }
 
@@ -1715,7 +1752,9 @@ static void gadget_task(void *arg)
 #if TULIP_USB_MIDI
         midi_out_pump();
 #endif
-
+#if TULIP_USB_AUDIO
+        cap_watch();
+#endif
     }
 }
 
@@ -1970,7 +2009,7 @@ static mp_obj_t c_usb_stats(void)
     STAT(cdc_tx_remasked); STAT(midi_out_dropped);
     STAT(midi_in); STAT(midi_in_sysex_dropped); STAT(midi_out);
     STAT(cap_blocks); STAT(cap_dropped); STAT(play_blocks); STAT(play_underruns);
-    STAT(cap_over); STAT(cap_empty); STAT(cap_gaps_2ms);
+    STAT(cap_over); STAT(cap_empty); STAT(cap_gaps_2ms); STAT(cap_reframed);
     /* the two high-water marks are SINCE THE LAST READ, so a reader
      * watching a window sees that window and not the boot's worst */
     STAT(cap_level_max); STAT(cap_gap_max_us); STAT(play_peak); STAT(play_over);
