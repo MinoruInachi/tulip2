@@ -62,6 +62,7 @@ void seq_stop(int bus);
 bool seq_running(int bus);
 uint32_t seq_ticks(int bus);
 void seq_set_ticks(int bus, uint32_t ticks);   /* 0 restarts the count */
+void seq_move_ticks(int bus, int32_t by);      /* ...or moves it, in step */
 int seq_count(int bus);               /* events stored; bus < 0 for all */
 
 #endif

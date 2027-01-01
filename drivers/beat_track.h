@@ -38,6 +38,15 @@
  *            Beats are emitted from the GRID, not from onsets, so a
  *            light keeps time through a quiet bar and a drum scheduled
  *            for the next grid point lands ahead of the transient.
+ *   BAR      which of four beats is the ONE. Each beat's onsets, the bass
+ *            counting double, are added to one of four sums with a memory
+ *            of BT_BAR_S, and the one is the beat with the most: a kick, a
+ *            bass note that changes, a crash. It is a GUESS. Four kicks to
+ *            the bar say nothing, and a kick on one and three leaves it two
+ *            beats out as often as not, so bt_bar() says how far ahead the
+ *            winner is and whoever uses it wants a way to be told otherwise
+ *            (rack has a button). It changes its mind only for a beat that
+ *            has been clearly ahead for two bars.
  *
  * next_ms is that next grid point in amy's own clock (amy_sysclock,
  * milliseconds), so an app converts it to sequencer ticks and writes
@@ -75,6 +84,10 @@
 #define BT_MOVED         0.002f              /* beats a chunk: a fifth of a percent */
 #define BT_SPANS         4                   /* the last 16, 32, 64, 128 of them */
 #define BT_CHUNK_MS      (BT_TEMPO_EVERY * BT_FRAME_MS)
+#define BT_BAR_S         30.0f               /* what the bar sums remember */
+#define BT_BAR_NEAR      0.125f              /* of a beat: what counts as on it */
+#define BT_BAR_AHEAD     1.15f               /* another beat, to take over */
+#define BT_BAR_BEATS     8                   /* ...and for how many beats */
 
 /* What a block is told by: its squares, those of each sample less the one
  * before (mostly the treble), and those under about 120 Hz. */
@@ -130,6 +143,10 @@ typedef struct {
     int8_t   off;                            /* sure passes to one side of us */
     uint32_t shift_ms;                       /* when the grid last crept */
     uint32_t last_onset_ms;
+    float    bar[4];                         /* what each beat of four has had */
+    uint8_t  bar_rival;                      /* beats another has been ahead */
+    volatile uint8_t one;                    /* beats % 4 of a bar's first */
+    volatile float bar_conf;
     float    period_ms;                      /* 0 = no tempo yet */
     volatile float next_ms;                  /* the next grid point */
     volatile uint32_t onsets, beats, last_beat_ms;
@@ -353,10 +370,44 @@ static inline void bt_fit_done(bt_t *b, uint32_t now)
     b->fit_ms = BT_CHUNK_MS / (BT_CHUNK_MS / b->ref_ms + x);
 }
 
+/* One frame's onset, for the beat of four it is on, if it is on one. The
+ * next grid point is beat number `beats`, counting from none. */
+static inline void bt_bar_note(bt_t *b, float at, float v)
+{
+    float d = (at - b->next_ms) / b->period_ms;
+    float k = floorf(d + 0.5f);
+    if (fabsf(d - k) < BT_BAR_NEAR)
+        b->bar[((int)b->beats + (int)k) & 3] += v;
+}
+
+/* Once a beat: which of the four has the most. */
+static inline void bt_bar_beat(bt_t *b)
+{
+    int top = 0;
+    for (int i = 1; i < 4; i++)
+        if (b->bar[i] > b->bar[top])
+            top = i;
+    int one = b->one;
+    if (top == one || b->bar[top] < BT_BAR_AHEAD * b->bar[one])
+        b->bar_rival = 0;
+    else if (++b->bar_rival >= BT_BAR_BEATS) {
+        b->bar_rival = 0;
+        b->one = (uint8_t)(one = top);
+    }
+    float next = 0;
+    for (int i = 0; i < 4; i++)
+        if (i != one && b->bar[i] > next)
+            next = b->bar[i];
+    b->bar_conf = b->bar[one] > next ? (b->bar[one] - next) / b->bar[one] : 0.0f;
+}
+
 /* A new tempo: a new grid, from what is in the window. */
 static inline void bt_new_grid(bt_t *b, uint32_t now)
 {
     memset(b->m->hist, 0, sizeof b->m->hist);
+    memset(b->bar, 0, sizeof b->bar);
+    b->bar_rival = 0;
+    b->bar_conf = 0;
     b->jump = 0;
     b->next_ms = (float)now + b->period_ms;
     float mean = 0;
@@ -551,6 +602,9 @@ static inline void bt_block(bt_t *b, const bt_sum *s)
             float keep = 1.0f - BT_FRAME_MS / (1000.0f * BT_MEMORY_S);
             for (int i = 0; i < BT_BINS; i++)
                 b->m->hist[i] *= keep;
+            float keep4 = 1.0f - BT_FRAME_MS / (1000.0f * BT_BAR_S);
+            for (int i = 0; i < 4; i++)
+                b->bar[i] *= keep4;
             /* against the running mean, or the loud bars are all it knows */
             if (b->odf_mean > 1e-6f) {
                 float v = 1.0f / (b->odf_mean + 0.02f);
@@ -558,6 +612,7 @@ static inline void bt_block(bt_t *b, const bt_sum *s)
                  * two kicks is as sharp as they are */
                 bt_note(b, (float)now - 0.5f * BT_FRAME_MS, v * (odf + BT_BASS * up[2]));
                 bt_fit_note(b, now, v * odf);
+                bt_bar_note(b, (float)now - 0.5f * BT_FRAME_MS, v * (odf + 2.0f * up[2]));
             }
             if (b->frames % BT_TEMPO_EVERY == 0) {
                 memcpy(b->m->ph[b->cw], b->sum, sizeof b->sum);
@@ -580,10 +635,12 @@ static inline void bt_block(bt_t *b, const bt_sum *s)
         /* four quiet seconds: the tempo is stale, the grid stops */
         if (b->period_ms > 0 && now - b->last_onset_ms > 4000) {
             b->period_ms = 0; b->next_ms = 0; b->bpm = 0; b->conf = 0;
+            b->bar_conf = 0;
         }
     }
     if (b->period_ms > 0 && b->next_ms > 0 && (float)now >= b->next_ms) {
         b->beats++;
+        bt_bar_beat(b);
         b->last_beat_ms = (uint32_t)b->next_ms;
         b->next_ms += b->period_ms;
         /* a grid that fell far behind (a stall) re-anchors rather
@@ -619,6 +676,20 @@ static inline mp_obj_t bt_ask(bt_t *b)
         mp_obj_new_int_from_uint(amy_sysclock()),
     };
     return mp_obj_new_tuple(8, t);
+}
+
+/* -> (one, confidence). The beat bt_ask() gives next_ms for is number
+ * `beats`, and it is the first of a bar when (beats - one) % 4 is 0.
+ * Confidence is how far ahead of the next best that beat is, 0..1: under a
+ * tenth or so it is no better than a guess. Does not keep the tracker going;
+ * bt_ask() does. */
+static inline mp_obj_t bt_bar(const bt_t *b)
+{
+    mp_obj_t t[2] = {
+        mp_obj_new_int(b->one),
+        mp_obj_new_float((mp_float_t)(b->period_ms > 0 ? b->bar_conf : 0.0f)),
+    };
+    return mp_obj_new_tuple(2, t);
 }
 
 #endif /* TULIP_BEAT_TRACK_H */

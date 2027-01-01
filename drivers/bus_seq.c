@@ -277,6 +277,16 @@ void seq_set_ticks(int bus, uint32_t ticks) {
     UNLOCK();
 }
 
+/* Move the count without touching where in a tick it is: what is held on
+ * a beat stays on it. Back replays; forward would skip note-offs. */
+void seq_move_ticks(int bus, int32_t by) {
+    if (!valid(bus)) return;
+    LOCK();
+    if (by >= 0 || seqs[bus].ticks >= (uint32_t)(-by))
+        seqs[bus].ticks += (uint32_t)by;
+    UNLOCK();
+}
+
 /* ---- the clock: once a block, on the render thread --------------------- */
 
 /* Advance one sequencer by a tick and play what falls on it. */

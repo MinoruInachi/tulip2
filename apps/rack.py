@@ -29,7 +29,13 @@ says how fast it is and where the next beat falls. It can be out by a
 factor of two, as they all can, and /2 and x2 put that right. Two things
 use it. The echo's time can follow it, as the note picked beside its
 knobs, on as many buses as you like. And ONE bus can lead the sequencer:
-gamma9001, tb303 and the rest then play at its tempo and on its beat. An
+gamma9001, tb303 and the rest then play at its tempo and on its beat, and
+ON ITS BAR: the tracker guesses which beat of four is the one, the
+sequencer's bar is turned to it once, when the guess is first worth having,
+and a pattern started after that comes in on the song's bar wherever it is
+(Sequencer.hold). The guess is wrong often enough, by two beats mostly, that
+`bar>` is beside the tempo: each press puts the sequencer's one a beat later.
+An
 app that plays from the sequencer has the sequencer's tempo and needs no
 listening to; - and + change it. One with a sequencer of its own, parallax
 say, keeps to that, and neither of them can lead.
@@ -155,6 +161,7 @@ EFFECTS = (
 
 QUIET = 10             # looks, five a second, before it is not just a rest
 NOTES = ("1/4", "1/8", "1/16", "1/32")      # a beat is a 1/4
+BAR_SURE = 0.12     # the tracker's one, this far ahead of the next best
 ECHO_MAX = 1360         # ms the delay line holds: a 1/4 note at 44 BPM
 
 EFFECT_OF = {}           # knob or switch -> its effect
@@ -220,6 +227,11 @@ class Board:
     def beat(self):
         """c_amy.beat()'s eight for this sound. Only while listen()ing."""
         return c_amy.beat() if self.name is None else self.tap.beat()
+
+    def bar(self):
+        """(one, confidence): beat number n is a bar's first when
+        (n - one) % 4 == 0. Only while listen()ing."""
+        return c_amy.bar() if self.name is None else self.tap.bar()
 
     def bpm(self):
         """How fast it is, 0 if that is not known. Asked five times a
@@ -473,6 +485,8 @@ class Rack(ui.App):
         self.seq_push = 0.0             # how much off the tempo it is run
         self.seq_far = 0                # looks in a row the beats were apart
         self.seq_met = False
+        self.seq_barred = False         # its bar has been put on the song's
+        self.seq_sure = 0               # looks in a row the bar was sure
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, TOP_H, C_PLATE))
         self.ui.add(surfer.rect(PAD, PAD, W - 2 * PAD, 4, C_HEAD))
         self.build_tempo(PAD + 82)
@@ -516,7 +530,8 @@ class Rack(ui.App):
             g.add(out)
             x += out.w + 12
             out.set_text("")
-            for t, cb in {"free": (("/2", self._timesed(0.5)), ("x2", self._timesed(2.0))),
+            for t, cb in {"free": (("/2", self._timesed(0.5)), ("x2", self._timesed(2.0)),
+                                   ("bar>", self._bar_later)),
                           "common": (("-", self._stepped(-1)), ("+", self._stepped(1)))
                           }.get(kind, ()):
                 b = surfer.button(x, -6, 52, 40, t)
@@ -647,6 +662,7 @@ class Rack(ui.App):
         except ValueError as e:
             self.lead = None
             ui.alert(str(e))
+        synth.common.hold(self.lead is not None)
         self.show()
 
     def _lost(self):
@@ -656,6 +672,39 @@ class Rack(ui.App):
         self.seq_bpm = self.seq_far = self.seq_err = 0
         self.seq_push = 0.0
         self.seq_met = False
+        self.seq_barred = False
+        self.seq_sure = 0
+
+    def _lap(self, b):
+        """A beat of what is heard, in the sequencer's ticks, a beat of
+        its own at the most: what its bar can be turned by."""
+        return max(12, int(48 * min(1.0, b.times) + 0.5))
+
+    def _bar_later(self, _on):
+        """bar>: the sequencer's one a beat later, and the tracker is not
+        asked again."""
+        if self.lead != [self.source]:
+            return
+        synth.common.turn(self._lap(self.board))
+        self.seq_barred = True
+
+    def _bar(self, b, n, lead_ms, beat):
+        """The sequencer's bar onto the one heard, once the tracker is sure
+        of it for two seconds. The beat coming, number n, is beat
+        (n - one) % 4 of the song's bar; where the sequencer will be in its
+        own bar then is turned to match, by whole beats."""
+        one, conf = b.bar()
+        self.seq_sure = self.seq_sure + 1 if conf >= BAR_SURE else 0
+        if self.seq_sure < 10:
+            return
+        lap = self._lap(b)
+        pos = (synth.seq_tick() + 0.5 + lead_ms / beat * 48.0 - synth.downbeat_tick()) % 192
+        want = ((n - one) % 4) * 48.0 * b.times % 192
+        k = int((pos - want) % 192 / lap + 0.5) * lap % 192
+        if k and synth.seq_tick() < k:
+            return                      # too soon after boot to go back
+        synth.common.turn(k)
+        self.seq_barred = True
 
     def _timesed(self, by):
         def cb(_on):
@@ -680,6 +729,7 @@ class Rack(ui.App):
                 self.lead = None
                 self._lost()
                 self._hear()
+                synth.common.hold(False)
             synth.tempo(max(40.0, min(240.0, half / 2)))
             self.show()
         return cb
@@ -706,7 +756,7 @@ class Rack(ui.App):
         a percent at most, and a hundredth is usual."""
         if b.sequencer() is not None:
             return
-        _n, heard, _c, _last, nxt, _o, _l, now = b.beat()
+        n, heard, _c, _last, nxt, _o, _l, now = b.beat()
         bpm = b.known * b.times
         if not bpm:
             return
@@ -738,6 +788,8 @@ class Rack(ui.App):
                 push = self.seq_push
             if self.seq_far >= 10:                      # two seconds of it
                 self.seq_far, self.seq_met, push = 0, False, 0.0
+            elif not self.seq_barred and abs(e) < 20:
+                self._bar(b, n, nxt - now, beat)
         if push != self.seq_push or synth.tempo() != bpm:
             self.seq_push = push
             synth.tempo(bpm, push)
@@ -917,6 +969,7 @@ class Rack(ui.App):
         task.cancel(self.clock)
         self._lost()
         self.lead = None
+        synth.common.hold(False)
         for b in self.boards.values():
             b.on = {}
             b.sync = b.heard = False

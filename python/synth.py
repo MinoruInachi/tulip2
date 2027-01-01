@@ -343,6 +343,7 @@ class Sequencer:
         self.number = number
         self._bpm = float(bpm or 108.0)     # what bus_seq.c starts at
         self._anchor = None
+        self.held = False
         if number:
             c_amy.seq_tempo(number, self._bpm)
 
@@ -373,9 +374,31 @@ class Sequencer:
 
     def downbeat(self):
         """The tick everything on it counts bars from: synth.downbeat()."""
-        if self._anchor is None or not self.playing():
+        if self.held:
+            # somebody is keeping its bars on a song's (rack): the first
+            # pattern to start joins that bar where it is, as a second one
+            # always has, and does not begin one at the press
+            if self._anchor is None:
+                self._anchor = 0
+        elif self._anchor is None or not self.playing():
             self._anchor = self.soon()
         return self._anchor
+
+    def hold(self, on=True):
+        """Keep the bar where it is while nothing is playing, or stop. For
+        whoever is holding the count on something outside it; rack, on the
+        beat of a song. An app does not call this."""
+        self.held = bool(on)
+
+    def turn(self, ticks):
+        """Everything on it `ticks` EARLIER in its bar from now on: after
+        turn(48) the beat that was coming is played a beat later. The count
+        goes back, so what is repeated is a beat already played, and no
+        note-off is stepped over. Nothing is rewritten, and every pattern
+        turns together."""
+        ticks = int(ticks)
+        if ticks > 0 and self.tick() >= ticks:
+            c_amy.seq_move_tick(self.number, -ticks)
 
     def downbeat_tick(self):
         """The tick bars are counted from, without starting one."""
@@ -696,6 +719,12 @@ class Tap:
         is playing the Tap. bpm is 0 until it has heard a few seconds."""
         return c_bus.beat(self.slot)
 
+    def bar(self):
+        """Which beat is a bar's first, as far as it can tell: (one,
+        confidence). beat()'s next_ms is beat number `beats`, the first of
+        a bar when (beats - one) % 4 == 0. A guess: see beat_track.h."""
+        return c_bus.bar(self.slot)
+
     def release(self):
         if _taps.get(self.slot) is self:
             del _taps[self.slot]
@@ -902,7 +931,11 @@ def downbeat():
     7-step loop shares only what a 7-beat meter can. The anchor may be
     long in the past by the time an app adopts it — the mod arithmetic
     does not care, and a playhead computed as
-    (seq_tick() - phase) % loop reads correctly either way."""
+    (seq_tick() - phase) % loop reads correctly either way.
+
+    WHILE RACK LEADS THE SEQUENCER FROM A SONG the bar is the song's, and
+    is kept with nothing playing (Sequencer.hold): the first pattern
+    started comes in on the song's bar, mid-bar if that is where it is."""
     return common.downbeat()
 
 
@@ -2761,6 +2794,7 @@ def reset():
     _bus_warned[0] = False
     _MASTER[0] = 1.0
     common._anchor = None
+    common.held = False
     common._bpm = c_amy.seq_tempo(0) or 108.0   # C kept it across a Ctrl-D
     for g in {spec[0]: 1 for spec in _cv_triggers.values()}:
         _wire.send(cv_trigger="%d" % g)     # amy still holds last session's
